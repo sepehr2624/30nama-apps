@@ -2,12 +2,12 @@
 
 # نصب CinemaMac روی مک
 
-نسخهٔ ۲.۰.۷، ساخت ۱۶، برای <span dir="ltr">macOS 14</span> و بالاتر است. از منوی اپل  گزینهٔ <span dir="ltr">About This Mac</span> را انتخاب کنید. اگر مقابل «تراشه» (Chip) نامی مثل M1 یا M5 می‌بینید، فایل اول را بگیرید. اگر مقابل «پردازنده» (Processor) نام Intel را می‌بینید، فایل دوم را بگیرید.
+نسخهٔ ۲.۰.۸، ساخت ۱۷، برای <span dir="ltr">macOS 14</span> و بالاتر است. از منوی اپل  گزینهٔ <span dir="ltr">About This Mac</span> را انتخاب کنید. اگر مقابل «تراشه» (Chip) نامی مثل M1 یا M5 می‌بینید، فایل اول را بگیرید. اگر مقابل «پردازنده» (Processor) نام Intel را می‌بینید، فایل دوم را بگیرید.
 
 | نوع مک | دریافت فایل نصب | حجم |
 | ---: | ---: | ---: |
-| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-AppleSilicon.dmg)** | ۲۰٫۷ مگابایت |
-| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-Intel.dmg)** | ۲۱٫۸ مگابایت |
+| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.8-build17/CinemaMac-2.0.8-build17-AppleSilicon.dmg)** | ۲۲٫۶ مگابایت |
+| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.8-build17/CinemaMac-2.0.8-build17-Intel.dmg)** | ۲۴٫۴ مگابایت |
 
 این نسخه امضای محلی دارد. امضای Developer ID و تأیید اپل (Notarization) ندارد و ممکن است macOS اجرای آن را مسدود کند. برای نصب، تنظیمات امنیتی سیستم را تغییر ندهید.
 
@@ -20,11 +20,11 @@
 <div dir="ltr" align="left">
 
 ```sh
-shasum -a 256 ~/Downloads/CinemaMac-2.0.7-build16-AppleSilicon.dmg
+shasum -a 256 ~/Downloads/CinemaMac-2.0.8-build17-AppleSilicon.dmg
 ```
 
 ```text
-a2cfe69b280dbaf0a68c2ce44c193b3fb0589d39d64f3f1f1390eb68b0d7733b
+704c3dad84313715b201b4f5f20cab3bea7afe3f88048b74d8d159e3ac4e1a39
 ```
 
 </div>
@@ -34,11 +34,11 @@ a2cfe69b280dbaf0a68c2ce44c193b3fb0589d39d64f3f1f1390eb68b0d7733b
 <div dir="ltr" align="left">
 
 ```sh
-shasum -a 256 ~/Downloads/CinemaMac-2.0.7-build16-Intel.dmg
+shasum -a 256 ~/Downloads/CinemaMac-2.0.8-build17-Intel.dmg
 ```
 
 ```text
-9b4818c37557398a1840f790b007a64c097eef024012cea9eee14be6a8f960cd
+98eba07855c77769e1013e59be9867e5d335713b1f4a1097c5e765ed13a692e7
 ```
 
 </div>
@@ -53,10 +53,16 @@ shasum -a 256 ~/Downloads/CinemaMac-2.0.7-build16-Intel.dmg
 
 نسخهٔ مستقل تنظیمات، کلیدها یا صف دانلود نسخهٔ اصلی را خودکار منتقل نمی‌کند. برای به‌روزرسانی، [انتشارهای CinemaMac](https://github.com/sepehr2624/30nama-apps/releases) را ببینید. به‌روزرسانی درون‌برنامه‌ای این نسخه غیرفعال است.
 
+## انتخاب صدا و زیرنویس
+
+- برای انتخاب دوبله، از نوار پایین پلیر دکمهٔ موج صدا را باز کنید و زبان دلخواه را بزنید. زبان برای هر سریال جداگانه ذخیره می‌شود. برای تغییرش کافی است زبان دیگری را انتخاب کنید.
+- اگر فهرست فقط یک زبان دارد، در صورت نمایش گزینهٔ «بررسی صداهای نسخهٔ اصلی با کیفیت خودکار» آن را امتحان کنید. اگر سرویس دوبله را در فایل جدا ارائه کرده باشد، «نسخه‌های دیگر» را ببینید. وجود دوبله به منبع پخش بستگی دارد.
+- برای تغییر قلم و اندازه، از منوی زیرنویس «ظاهر زیرنویس» را انتخاب کنید. صفر درصد کوچک‌ترین اندازه است. برای مخفی کردن زیرنویس «خاموش» را انتخاب کنید. تنظیمات ظاهر روی زیرنویس‌هایی که خود برنامه رسم می‌کند اعمال می‌شوند.
+
 ## دامنهٔ آزمایش
 
-هر ۲۱۷ آزمون هسته در ساخت اولیه موفق بود. پس از جداسازی، در هر دو فایل نصب، معماری برنامه و ۲۸ کتابخانه، امضای محلی و محتوای کپی‌شده از DMG بررسی شد. نسخهٔ Apple Silicon روی مک مجهز به M5 اجرا شد. اجرای واقعی روی Intel، ورود با حساب، قطع فیزیکی دیسک مقصد و کمبود واقعی فضای دیسک هنوز بررسی نشده‌اند.
+هر ۲۲۲ آزمون هسته موفق بود. تغییر زبان صدا و بازگشت به زبان انتخابی در پنج قسمت محلی آزمایشی با مسیرهای صدای ساکت بررسی شد. روی هر دو دیسک، معماری فایل اجرایی و ۲۸ کتابخانه، امضای محلی و مجوزها بررسی شد. نسخهٔ کپی‌شدهٔ Apple Silicon روی مک M5 اجرا شد. اجرا روی سخت‌افزار Intel و شنیدن دوبلهٔ آنلاین با حساب واقعی هنوز آزمایش نشده‌اند.
 
-[کد مبنای ساخت](https://github.com/sepehr2624/30nama-apps/commit/23e4a519d59ed135101e3df5153337ffd14ce05d) · [تغییرات](../CHANGELOG.md) · [مدیریت منابع و دانلود](mac-performance.md) · [مجوزها](../THIRD-PARTY-NOTICES.md)
+[کد مبنای ساخت](https://github.com/sepehr2624/30nama-apps/commit/044ab47cb08e5670e68ee514c05e80a59e399dce) · [تغییرات](../CHANGELOG.md) · [مدیریت منابع و دانلود](mac-performance.md) · [مجوزها](../THIRD-PARTY-NOTICES.md)
 
 </div>

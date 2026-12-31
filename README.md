@@ -4,15 +4,17 @@
 
 | نوع مک | دریافت فایل نصب | حجم |
 | ---: | ---: | ---: |
-| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-AppleSilicon.dmg)** | ۲۰٫۷ مگابایت |
-| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-Intel.dmg)** | ۲۱٫۸ مگابایت |
+| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.8-build17/CinemaMac-2.0.8-build17-AppleSilicon.dmg)** | ۲۲٫۶ مگابایت |
+| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.8-build17/CinemaMac-2.0.8-build17-Intel.dmg)** | ۲۴٫۴ مگابایت |
 
-نسخهٔ <span dir="ltr">2.0.7</span> برای هر دو معماری Apple Silicon و Intel عرضه شده و به <span dir="ltr">macOS 14</span> یا بالاتر نیاز دارد. این نسخه امضای محلی دارد و اپل آن را تأیید نکرده است. ممکن است macOS اجرای برنامه را مسدود کند.
+نسخهٔ <span dir="ltr">2.0.8</span>، ساخت ۱۷ برای هر دو معماری Apple Silicon و Intel عرضه شده و به <span dir="ltr">macOS 14</span> یا بالاتر نیاز دارد. این نسخه امضای محلی دارد و اپل آن را تأیید نکرده است. ممکن است macOS اجرای برنامه را مسدود کند.
 
-[راهنمای نصب و بررسی فایل](docs/cinemamac-install.md) · [صفحهٔ انتشار](https://github.com/sepehr2624/30nama-apps/releases/tag/cinemamac-v2.0.7-build16)
+[راهنمای نصب و بررسی فایل](docs/cinemamac-install.md) · [صفحهٔ انتشار](https://github.com/sepehr2624/30nama-apps/releases/tag/cinemamac-v2.0.8-build17)
 
 این فورک بر پایهٔ [30nama-apps](https://github.com/thesaikodelik/30nama-apps) اثر [thesaikodelik](https://github.com/thesaikodelik) و مشارکت‌کنندگان پروژه ساخته شده است. مبنای تغییرات [نسخهٔ 68aa2c4](https://github.com/thesaikodelik/30nama-apps/commit/68aa2c46416be8296def875527b26c3ccfcfb115) است. [مجوز MIT](LICENSE) و [اعلان‌های کتابخانه‌ها و قلم‌ها](THIRD-PARTY-NOTICES.md) حفظ شده‌اند.
 
+- **زبان صدا** — با دکمهٔ موج صدا، زبان دلخواه را انتخاب کنید. برنامه انتخاب شما را برای قسمت‌ها و فصل‌های بعدی همان سریال یا انیمه روی مک نگه می‌دارد.
+- **ظاهر زیرنویس** — در منوی زیرنویس پلیر، اندازهٔ هر زبان را از صفر تا صد درصد تنظیم کنید و رنگ و پس‌زمینه را با پیش‌نمایش زنده ببینید.
 - **پخش محلی و زیرنویس دوزبانه** — با میان‌بر <kbd dir="ltr">⌘O</kbd> ویدیو و در صورت تمایل فایل‌هایی مانند `Movie.fa.srt` و `Movie.en.vtt` را انتخاب کنید. ترتیب، قلم، اندازه و تأخیر دو زبان قابل تنظیم است.
 - **آرشیو و جست‌وجو** — در بخش سریال و جست‌وجوی پیشرفته، نوع سریال یا مینی‌سریال و وضعیت پخش را با فیلترهای دیگر ترکیب کنید.
 - **کانادا و آمریکا** — در تنظیمات یا صفحهٔ عنوان، کشور TMDB را انتخاب کنید. با کلید اختیاری خودتان فهرست‌های منطقه‌ای و اطلاعات پخش JustWatch را جدا از وضعیت پخش ۳۰نما ببینید.
