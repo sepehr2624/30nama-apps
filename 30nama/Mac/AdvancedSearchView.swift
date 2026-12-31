@@ -4,21 +4,24 @@ import SwiftUI
 /// type, country, language, network, lowest score, age rating, years, director, actor, x265 and 3D.
 struct AdvancedSearchView: View {
     @Environment(AppModel.self) private var app
-    @Environment(MacNav.self) private var nav
     @Environment(\.loc) private var loc
 
     @State private var choices: SearchChoices?
     @State private var query: AdvancedQuery
     @State private var director: String
     @State private var actor: String
-    @State private var posts: [Post] = []
-    @State private var page = 0
-    @State private var pages = 1
-    @State private var total: Int?
-    @State private var loading = false
-    @State private var failed = false
+    @State private var results = CatalogResults()
+    @State private var status: AirStatus?
 
-    private let columns = [GridItem(.adaptive(minimum: Mac.posterWidth, maximum: Mac.posterWidth + 40), spacing: 20)]
+    private var supportsStatus: Bool {
+        guard let type = query.type else { return true }
+        return ["series", "miniseries", "anime", "series_anime"].contains(type)
+    }
+
+    private var request: CatalogRequest {
+        CatalogRequest(source: .advanced(parameters: query.parameters(), sort: query.sort),
+                       filter: CatalogFilter(status: supportsStatus ? status : nil), version: app.contentVersion)
+    }
 
     /// - Parameter start: What the search opens with: nothing chosen, or a director whose name
     ///   was clicked. Set before the page is first drawn, so only that search is sent.
@@ -35,13 +38,7 @@ struct AdvancedSearchView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     if let choices { filters(choices) }
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 26) {
-                        ForEach(posts) { post in
-                            PosterCard(post: post) { nav.open(post) }
-                                .onAppear { if posts.suffix(Mac.prefetch).contains(where: { $0.id == post.id }) { Task { await loadNext() } } }
-                        }
-                    }
-                    footer
+                    CatalogGrid(results: results)
                 }
                 .padding(.horizontal, Mac.edge)
                 .padding(.top, 96)
@@ -50,13 +47,12 @@ struct AdvancedSearchView: View {
             .scrollIndicators(.never)
         }
         .task(id: app.contentVersion) { choices = try? await app.searchChoices() }
-        .task(id: query) {
-            posts = []
-            page = 0
-            pages = 1
-            total = nil
-            loading = false
-            await loadNext()
+        .task(id: request) {
+            results.reset(request)
+            await results.loadNext(api: app.api)
+        }
+        .onChange(of: query.type) { _, _ in
+            if !supportsStatus { status = nil }
         }
         // The name is sent once typing pauses, not with every letter.
         .task(id: director) {
@@ -77,7 +73,7 @@ struct AdvancedSearchView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(loc(.advancedSearch)).font(.app(34, .bold)).foregroundStyle(Theme.text1)
-                if let total {
+                if let total = results.pages.total {
                     Text("\(Fmt.count(total, lang: loc.lang)) \(loc(.results))").font(.app(15, .medium)).foregroundStyle(Theme.text3)
                 }
                 Spacer(minLength: 0)
@@ -96,6 +92,7 @@ struct AdvancedSearchView: View {
                 FlowLayout(spacing: 8) {
                     GenreMenu(choices: c.genres, selection: $query.genres)
                     FilterMenu(title: loc(.kind), choices: c.types, selection: $query.type)
+                    if supportsStatus { StatusMenu(status: $status) }
                     FilterMenu(title: loc(.country), choices: c.countries, selection: $query.country)
                     FilterMenu(title: loc(.originalLanguage), choices: c.languages, selection: $query.language)
                     FilterMenu(title: loc(.network), choices: c.networks, selection: $query.network)
@@ -115,8 +112,9 @@ struct AdvancedSearchView: View {
                     PillChoice(title: "x265", selected: query.x265) { query.x265.toggle() }
                     PillChoice(title: "3D", selected: query.threeD) { query.threeD.toggle() }
                     PillChoice(title: loc(.streamOnly), selected: query.streamOnly) { query.streamOnly.toggle() }
-                    if query.count > 0 {
+                    if query.count > 0 || status != nil {
                         Button {
+                            status = nil
                             director = ""
                             actor = ""
                             query = AdvancedQuery(streamOnly: query.streamOnly, sort: query.sort)
@@ -170,39 +168,6 @@ struct AdvancedSearchView: View {
 
     private func yearBinding(_ key: WritableKeyPath<AdvancedQuery, Int?>) -> Binding<String?> {
         Binding(get: { query[keyPath: key].map(String.init) }, set: { query[keyPath: key] = $0.flatMap(Int.init) })
-    }
-
-    @ViewBuilder
-    private var footer: some View {
-        if failed {
-            Button(loc(.retry)) { Task { await loadNext() } }
-                .buttonStyle(GlassButtonStyle())
-                .frame(maxWidth: .infinity)
-        } else if loading {
-            ProgressView().controlSize(.regular).frame(maxWidth: .infinity).padding(.vertical, 20)
-        } else if posts.isEmpty, total != nil {
-            Text(loc(.noMatches)).font(.app(16, .medium)).foregroundStyle(Theme.text2).frame(maxWidth: .infinity).padding(.vertical, 30)
-        }
-    }
-
-    private func loadNext() async {
-        guard !loading, page < pages else { return }
-        loading = true
-        failed = false
-        let asked = query
-        defer { if asked == query { loading = false } }
-        do {
-            let result = try await app.api.get("advanced_search", asked.request(page: page + 1))
-            guard asked == query, !Task.isCancelled else { return }
-            let next = PostPage(result)
-            let known = Set(posts.map(\.id))
-            posts += next.posts.filter { !known.contains($0.id) }
-            page = next.page
-            pages = next.pages
-            total = next.total
-        } catch {
-            if asked == query, !Task.isCancelled { failed = true }
-        }
     }
 }
 

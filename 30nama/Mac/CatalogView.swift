@@ -6,22 +6,41 @@ struct CatalogView: View {
     let title: String
 
     @Environment(AppModel.self) private var app
-    @Environment(MacNav.self) private var nav
     @Environment(\.loc) private var loc
 
-    @State private var posts: [Post] = []
-    @State private var page = 0
-    @State private var pages = 1
-    @State private var total: Int?
+    @State private var results = CatalogResults()
+    @State private var status: AirStatus?
+    @State private var miniseries: Bool
     @State private var sort = Sort.updated
-    @State private var loading = false
-    @State private var failed = false
     @State private var filter = Filter()
     @State private var options: FilterOptions?
 
-    /// The catalogues that can be narrowed: the search behind the filters has to be told which
-    /// kind of title to stay with, and a genre's own page has no such kind.
-    private var type: String? { ["movies": "movie", "series": "series", "anime": "anime"][slug] }
+    init(slug: String, title: String) {
+        self.slug = slug
+        self.title = title
+        _miniseries = State(initialValue: slug == "miniseries")
+    }
+
+    private var seriesShelf: Bool { slug == "series" || slug == "miniseries" }
+    private var archive: String {
+        guard seriesShelf else { return slug }
+        return miniseries ? "miniseries" : "series"
+    }
+    private var type: String? {
+        ["movies": "movie", "series": "series", "miniseries": "miniseries", "anime": "anime"][archive]
+    }
+
+    private var request: CatalogRequest {
+        let source: CatalogRequest.Source
+        if sort == .newest, let type {
+            source = .newest(kind: type, genre: filter.genre)
+        } else if filter.isEmpty && sort != .imdb {
+            source = .archive(slug: archive, sort: sort.rawValue)
+        } else {
+            source = .advanced(parameters: filter.parameters(type: type), sort: sort.rawValue)
+        }
+        return CatalogRequest(source: source, filter: CatalogFilter(status: status), version: app.contentVersion)
+    }
 
     /// The orders 30nama's app API keeps to, and "newest". The app API has no newest: any order
     /// it does not know brings one fixed list, which was shown as "newest" until 1.2.4. The
@@ -44,10 +63,11 @@ struct CatalogView: View {
     }
 
     private var sorts: [Sort] {
-        Sort.allCases.filter { ($0 != .newest || (type != nil && app.api.hasSite)) && ($0 != .imdb || type != nil) }
+        Sort.allCases.filter {
+            if $0 == .newest { return type != nil && app.api.hasSite && !miniseries && status == nil }
+            return $0 != .imdb || type != nil
+        }
     }
-
-    private let columns = [GridItem(.adaptive(minimum: Mac.posterWidth, maximum: Mac.posterWidth + 40), spacing: 20)]
 
     var body: some View {
         ZStack {
@@ -55,18 +75,9 @@ struct CatalogView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 26) {
                     header
+                    if seriesShelf { seriesFilters }
                     if type != nil, let options { filters(options) }
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 26) {
-                        ForEach(posts) { post in
-                            PosterCard(post: post) { nav.open(post) }
-                                .onAppear {
-                                    // Three rows or so before the end, the next page is asked for, so it
-                                    // is in by the time the wall runs out.
-                                    if posts.suffix(Mac.prefetch).contains(where: { $0.id == post.id }) { Task { await loadNext() } }
-                                }
-                        }
-                    }
-                    footer
+                    CatalogGrid(results: results)
                 }
                 .padding(.horizontal, Mac.edge)
                 .padding(.top, 96)
@@ -74,13 +85,9 @@ struct CatalogView: View {
             }
             .scrollIndicators(.never)
         }
-        .task(id: "\(sort.rawValue)|\(app.contentVersion)|\(filter.parameters(type: type))") {
-            posts = []
-            page = 0
-            pages = 1
-            total = nil
-            loading = false
-            await loadNext()
+        .task(id: request) {
+            results.reset(request)
+            await results.loadNext(api: app.api)
         }
         .task(id: app.contentVersion) {
             if type != nil { options = try? await app.filterOptions() }
@@ -88,6 +95,24 @@ struct CatalogView: View {
         // What the newest list cannot narrow by is let go, not kept and silently ignored.
         .onChange(of: sort) { _, sort in
             if sort == .newest { filter = Filter(genre: filter.genre) }
+        }
+    }
+
+    private var seriesFilters: some View {
+        FlowLayout(spacing: 8) {
+            PillChoice(title: loc(.series), selected: !miniseries) { miniseries = false }
+            PillChoice(title: loc(.miniseries), selected: miniseries) {
+                if sort == .newest { sort = .updated }
+                miniseries = true
+            }
+            Rectangle().fill(Theme.text3.opacity(0.5)).frame(width: 1, height: 22).padding(.horizontal, 5)
+            PillChoice(title: loc(.allChoices), selected: status == nil) { status = nil }
+            ForEach(AirStatus.allCases, id: \.self) { value in
+                PillChoice(title: loc(value.label), selected: status == value) {
+                    if sort == .newest { sort = .updated }
+                    status = value
+                }
+            }
         }
     }
 
@@ -104,8 +129,11 @@ struct CatalogView: View {
                            choices: options.decades.map { FilterOptions.Choice(name: loc.num("\($0)–\($0 + 9)"), value: "\($0)") },
                            selection: Binding(get: { filter.decade.map(String.init) }, set: { filter.decade = $0.flatMap(Int.init) }))
             }
-            if !filter.isEmpty {
-                Button { filter = Filter() } label: {
+            if !filter.isEmpty || status != nil {
+                Button {
+                    filter = Filter()
+                    status = nil
+                } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(Theme.text3)
                 }
                 .buttonStyle(.plain)
@@ -118,8 +146,8 @@ struct CatalogView: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(title).font(.app(34, .bold)).foregroundStyle(Theme.text1)
-            if let total {
+            Text(seriesShelf ? loc(miniseries ? .miniseries : .series) : title).font(.app(34, .bold)).foregroundStyle(Theme.text1)
+            if let total = results.pages.total {
                 Text("\(Fmt.count(total, lang: loc.lang)) \(loc(.results))")
                     .font(.app(15, .medium))
                     .foregroundStyle(Theme.text3)
@@ -133,56 +161,6 @@ struct CatalogView: View {
         }
     }
 
-    @ViewBuilder
-    private var footer: some View {
-        if failed {
-            SiteRetry(site: sort == .newest) { await loadNext() }
-        } else if loading {
-            ProgressView().controlSize(.regular).frame(maxWidth: .infinity).padding(.vertical, 20)
-        }
-    }
-
-    private func loadNext() async {
-        guard !loading, page < pages else { return }
-        loading = true
-        failed = false
-        // A sort change restarts the list; a response for the old order must not touch it.
-        let requested = sort
-        defer { if requested == sort { loading = false } }
-        let narrowed = filter
-        do {
-            if requested == .newest, let type {
-                let path = SiteQuery.newest(kind: type, genre: narrowed.genre, streamOnly: true, page: page + 1)
-                let next = PostPage(site: try await app.api.site(path))
-                guard requested == sort, narrowed == filter, !Task.isCancelled else { return }
-                let known = Set(posts.map(\.id))
-                posts += next.posts.filter { !known.contains($0.id) }
-                page = next.page
-                pages = next.pages
-                // The site's lists give pages, not a count.
-                total = nil
-                return
-            }
-            let result = narrowed.isEmpty && requested != .imdb
-                ? try await app.api.get("archive", [
-                    "slugs": slug, "streamonly": APIClient.streamOnly(true), "page": String(page + 1),
-                    "orderby": requested.rawValue, "order": "desc",
-                ])
-                : try await app.api.get("advanced_search", [
-                    "parameters": narrowed.parameters(type: type), "page": String(page + 1),
-                    "orderby": requested.rawValue, "order": "DESC",
-                ])
-            guard requested == sort, narrowed == filter, !Task.isCancelled else { return }
-            let next = PostPage(result)
-            let known = Set(posts.map(\.id))
-            posts += next.posts.filter { !known.contains($0.id) }
-            page = next.page
-            pages = next.pages
-            total = next.total
-        } catch {
-            if requested == sort, !Task.isCancelled { failed = true }
-        }
-    }
 }
 
 /// One filter: a pill that names the choice made, and opens the list of choices.
@@ -328,15 +306,21 @@ struct SearchView: View {
     @Environment(\.loc) private var loc
 
     @State private var query = ""
-    @State private var results: [Post] = []
-    @State private var heading = ""
+    @State private var results = CatalogResults()
+    @State private var popular: [Post] = []
+    @State private var filter = CatalogFilter()
     @State private var note: String?
-    @State private var searching = false
     @FocusState private var typing: Bool
     /// Only what can be watched here and now, as 30nama's own apps offer.
     @AppStorage("searchStreamOnly") private var streamOnly = false
 
     private let columns = [GridItem(.adaptive(minimum: Mac.posterWidth, maximum: Mac.posterWidth + 40), spacing: 20)]
+
+    private var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var request: CatalogRequest {
+        CatalogRequest(source: .search(text: text, streamOnly: streamOnly), filter: filter, version: app.contentVersion)
+    }
 
     var body: some View {
         ZStack {
@@ -346,6 +330,19 @@ struct SearchView: View {
                     VStack(spacing: 14) {
                         field
                         HStack(spacing: 8) {
+                            if text.count >= 2 {
+                                FilterMenu(title: loc(.kind), choices: [Post.Kind.movie, .series, .anime].map {
+                                    FilterOptions.Choice(name: loc.kind($0), value: $0.rawValue)
+                                }, selection: Binding(get: { filter.kind?.rawValue }, set: { value in
+                                    filter.kind = value.flatMap(Post.Kind.init(rawValue:))
+                                    if filter.kind == .movie { filter.status = nil }
+                                }))
+                                if filter.kind != .movie { StatusMenu(status: $filter.status) }
+                                if !filter.isEmpty {
+                                    Button { filter = CatalogFilter() } label: { Image(systemName: "xmark.circle.fill") }
+                                        .buttonStyle(.plain).accessibilityLabel(loc(.reset))
+                                }
+                            }
                             PillChoice(title: loc(.streamOnly), selected: streamOnly) { streamOnly.toggle() }
                             Button { nav.open(.advancedSearch()) } label: {
                                 Label(loc(.advancedSearch), systemImage: "slider.horizontal.3")
@@ -357,13 +354,18 @@ struct SearchView: View {
                     if let note {
                         Text(note).font(.app(16, .medium)).foregroundStyle(Theme.text2)
                     }
-                    if !results.isEmpty {
-                        Text(heading).font(.app(22, .bold)).foregroundStyle(Theme.text1)
+                    if !popular.isEmpty {
+                        Text(loc(.popularNow)).font(.app(22, .bold)).foregroundStyle(Theme.text1)
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 26) {
-                            ForEach(results) { post in
+                            ForEach(popular) { post in
                                 PosterCard(post: post) { nav.open(post) }
                             }
                         }
+                    } else if results.request != nil {
+                        if !results.pages.posts.isEmpty {
+                            Text(loc(.topResults)).font(.app(22, .bold)).foregroundStyle(Theme.text1)
+                        }
+                        CatalogGrid(results: results)
                     }
                 }
                 .padding(.horizontal, Mac.edge)
@@ -372,13 +374,16 @@ struct SearchView: View {
             }
             .scrollIndicators(.never)
         }
-        .task(id: "\(query)|\(streamOnly)") { await run(query.trimmingCharacters(in: .whitespaces)) }
+        .task(id: request) { await run() }
+        .onChange(of: text) { _, value in
+            if value.isEmpty { filter = CatalogFilter() }
+        }
         .onAppear { typing = true }
     }
 
     private var field: some View {
         HStack(spacing: 12) {
-            if searching {
+            if results.loading {
                 ProgressView().controlSize(.small).frame(width: 20)
             } else {
                 Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text3).frame(width: 20)
@@ -404,29 +409,24 @@ struct SearchView: View {
         .glass(Capsule(style: .continuous))
     }
 
-    private func run(_ text: String) async {
+    private func run() async {
+        let asked = request
+        results.reset(nil)
+        note = nil
+        popular = []
         guard text.count >= 2 else {
             await showPopular(note: nil)
             return
         }
-        // Wait for typing to pause; a newer keystroke cancels this task.
         try? await Task.sleep(for: .milliseconds(450))
-        guard !Task.isCancelled else { return }
-        searching = true
-        defer { searching = false }
-        do {
-            let page = PostPage(try await app.api.get("search", ["query": text, "streamonly": APIClient.streamOnly(streamOnly), "page": "1"]))
-            guard !Task.isCancelled else { return }
-            if page.posts.isEmpty {
-                await showPopular(note: "\(loc(.nothingFor)) «\(text)»")
-            } else {
-                note = nil
-                heading = loc(.topResults)
-                results = page.posts
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, asked == request else { return }
+        results.reset(asked)
+        await results.loadNext(api: app.api)
+        guard !Task.isCancelled, asked == request, filter.isEmpty, results.pages.posts.isEmpty else { return }
+        if results.failed {
             await showPopular(note: "\(loc(.error)). \(loc(.tryAgain))")
+        } else if results.pages.nextPage == nil {
+            await showPopular(note: "\(loc(.nothingFor)) «\(text)»")
         }
     }
 
@@ -435,8 +435,8 @@ struct SearchView: View {
         let feed = try? await app.home()
         guard !Task.isCancelled else { return }
         self.note = note
-        heading = loc(.popularNow)
+        results.reset(nil)
         let suggested = feed?.posts("suggested") ?? []
-        results = Array((suggested.isEmpty ? feed?.posts("movies") ?? [] : suggested).prefix(24))
+        popular = Array((suggested.isEmpty ? feed?.posts("movies") ?? [] : suggested).prefix(24))
     }
 }

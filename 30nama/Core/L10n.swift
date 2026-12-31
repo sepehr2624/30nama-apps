@@ -5,6 +5,7 @@ import Foundation
 /// system locale.
 enum S: String, CaseIterable {
     case home, search, browse, settings, movies, series, anime, movie
+    case miniseries, airing, betweenSeasons, seriesEnded, loadMoreResults, noMatchesYet
     case signIn, scanTitle, step1, step2, step3, orEnterCode, waiting, expired, codeFailed, guest, newCode, welcome
     case loading, error, tryAgain, retry, noConnection, siteOutOfReach
     case continueWatching, newReleases, suggested, top10, featured
@@ -79,6 +80,7 @@ struct Loc: Equatable {
         case "top_10": return self(.top10)
         case "movies": return self(.movies)
         case "series": return self(.series)
+        case "miniseries": return self(.miniseries)
         case "anime": return self(.anime)
         default: return key
         }
@@ -206,6 +208,8 @@ struct Loc: Equatable {
         .notifications: "Notifications", .markAllRead: "Mark all as read", .noNotifications: "No notifications", .unread: "New", .earlier: "Earlier", .downloadSpeed: "Download speed", .unlimited: "Unlimited", .freeSpace: "free", .downloadHours: "Download hours", .downloadHoursHint: "Downloads run only between these hours, for a line that is cheaper at night. Outside them they wait, and go on from where they stopped.", .anyTime: "Any time", .hoursTo: "to", .waitingForHours: "Waiting for the download hours", .advancedSearch: "Advanced search", .advancedHint: "Narrow 30nama's catalogue by genre, network, language, years and more.", .kind: "Type", .ageRating: "Age rating", .years: "Years", .relevance: "Best match", .byYear: "Year", .noMatches: "Nothing matches these filters.", .directorName: "Director's name", .signInHint: "Sign in to your 30nama account for your lists, suggestions and where you left off.", .imdbTop250: "IMDb Top 250", .siteTop100: "30nama Top 100", .votes: "votes", .inWatchlists: "on watchlists", .inFavorites: "among favourites", .budget: "Budget", .exclusiveSub: "Exclusive Persian subtitles", .latestUpdate: "Latest update", .otherLanguages: "Other languages", .bufferTime: "Buffer ahead", .seconds: "seconds", .streamOnly: "Streaming only",
         .director: "Director", .writer: "Writer", .creator: "Creator", .network: "Network",
         .country: "Country", .originalLanguage: "Language", .status: "Status", .storyline: "Storyline",
+        .miniseries: "Miniseries", .airing: "Currently airing", .betweenSeasons: "Between seasons", .seriesEnded: "Ended",
+        .loadMoreResults: "Load more results", .noMatchesYet: "No matches on the pages loaded so far.",
         .information: "Information",
         .keyWorks: "Works",
         .keyRejected: "The service says this key is wrong",
@@ -316,6 +320,8 @@ struct Loc: Equatable {
         .notifications: "اعلان‌ها", .markAllRead: "همه خوانده شد", .noNotifications: "اعلانی نیست", .unread: "تازه", .earlier: "قبلی", .downloadSpeed: "سرعت دانلود", .unlimited: "بدون محدودیت", .freeSpace: "فضای خالی", .downloadHours: "ساعت دانلود", .downloadHoursHint: "دانلودها فقط بین این ساعت‌ها انجام می‌شوند، برای اینترنتی که شب‌ها ارزان‌تر است. بیرون از این ساعت‌ها صبر می‌کنند و بعد از همان‌جا ادامه می‌دهند.", .anyTime: "هر ساعتی", .hoursTo: "تا", .waitingForHours: "در انتظار ساعت دانلود", .advancedSearch: "جستجوی پیشرفته", .advancedHint: "فهرست ۳۰نما را با ژانر، شبکه، زبان، سال و چیزهای دیگر محدود کنید.", .kind: "نوع", .ageRating: "ردهٔ سنی", .years: "سال ساخت", .relevance: "مرتبط‌ترین", .byYear: "سال", .noMatches: "چیزی با این فیلترها پیدا نشد.", .directorName: "نام کارگردان", .signInHint: "برای دیدن لیست‌ها، پیشنهادها و ادامهٔ تماشا وارد حساب ۳۰نما شوید.", .imdbTop250: "۲۵۰ فیلم برتر IMDb", .siteTop100: "۱۰۰ عنوان برتر ۳۰نما", .votes: "رأی", .inWatchlists: "در لیست تماشای کاربران", .inFavorites: "در علاقه‌مندی‌های کاربران", .budget: "بودجه", .exclusiveSub: "زیرنویس فارسی اختصاصی", .latestUpdate: "آخرین به‌روزرسانی", .otherLanguages: "زبان‌های دیگر", .bufferTime: "پیش‌بارگذاری", .seconds: "ثانیه", .streamOnly: "فقط پخش آنلاین",
         .director: "کارگردان", .writer: "نویسنده", .creator: "سازنده", .network: "شبکه",
         .country: "کشور", .originalLanguage: "زبان", .status: "وضعیت", .storyline: "داستان",
+        .miniseries: "مینی‌سریال", .airing: "در حال پخش", .betweenSeasons: "بین دو فصل", .seriesEnded: "پایان‌یافته",
+        .loadMoreResults: "نتایج بیشتر", .noMatchesYet: "در صفحه‌هایی که تا اینجا بررسی شدند، موردی پیدا نشد.",
         .information: "اطلاعات",
         .keyWorks: "کار می‌کند",
         .keyRejected: "سرویس می‌گوید این کلید درست نیست",
@@ -426,6 +432,8 @@ struct Loc: Equatable {
         .notifications: "الإشعارات", .markAllRead: "تعليم الكل كمقروء", .noNotifications: "لا توجد إشعارات", .unread: "جديدة", .earlier: "سابقة", .downloadSpeed: "سرعة التنزيل", .unlimited: "بلا حد", .freeSpace: "مساحة فارغة", .downloadHours: "ساعات التنزيل", .downloadHoursHint: "تعمل التنزيلات بين هذه الساعات فقط، لخط أرخص ليلًا. خارجها تنتظر، ثم تكمل من حيث توقفت.", .anyTime: "في أي وقت", .hoursTo: "إلى", .waitingForHours: "بانتظار ساعات التنزيل", .advancedSearch: "البحث المتقدم", .advancedHint: "ضيّق فهرس 30nama حسب النوع والشبكة واللغة والسنوات وغير ذلك.", .kind: "النوع", .ageRating: "التصنيف العمري", .years: "سنوات الإنتاج", .relevance: "الأكثر صلة", .byYear: "السنة", .noMatches: "لا شيء يطابق هذه المرشحات.", .directorName: "اسم المخرج", .signInHint: "سجّل الدخول إلى حسابك في 30nama لقوائمك والاقتراحات ومتابعة المشاهدة.", .imdbTop250: "أفضل 250 في IMDb", .siteTop100: "أفضل 100 في 30nama", .votes: "صوتًا", .inWatchlists: "في قوائم المشاهدة", .inFavorites: "في المفضّلة", .budget: "الميزانية", .exclusiveSub: "ترجمة فارسية حصرية", .latestUpdate: "آخر تحديث", .otherLanguages: "لغات أخرى", .bufferTime: "التحميل المسبق", .seconds: "ثانية", .streamOnly: "البث فقط",
         .director: "المخرج", .writer: "الكاتب", .creator: "المبتكر", .network: "الشبكة",
         .country: "البلد", .originalLanguage: "اللغة", .status: "الحالة", .storyline: "القصة",
+        .miniseries: "مسلسلات قصيرة", .airing: "يُعرض حاليًا", .betweenSeasons: "بين موسمين", .seriesEnded: "انتهى عرضه",
+        .loadMoreResults: "تحميل المزيد من النتائج", .noMatchesYet: "لم نجد نتائج مطابقة في الصفحات المحمّلة حتى الآن.",
         .information: "معلومات",
         .keyWorks: "يعمل",
         .keyRejected: "تقول الخدمة إن هذا المفتاح خاطئ",
