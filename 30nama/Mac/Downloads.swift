@@ -13,12 +13,14 @@ struct DownloadItem: Identifiable, Codable, Equatable {
     /// Which file of that title: "S3 · E16 · x265 BluRay 1080p · 340 MB".
     var detail: String
     var fileName: String
-    var address: URL
+    var address: URL?
     var state: State
     var received: Int64 = 0
     var expected: Int64 = 0
     /// Where the finished file is.
     var path: String?
+    /// The bytes are complete. A failed move can be retried without a new request.
+    var pendingMove: Bool?
     /// Paused by the download hours, to go on by itself when they come round.
     var held: Bool?
     /// Waiting for its turn: only so many files come in at once (Settings), the oldest first.
@@ -99,6 +101,7 @@ final class Downloads {
 
     private(set) var items: [DownloadItem] = []
     private(set) var positions: [String: Int] = [:]
+    private(set) var delivering: Set<String> = []
     @ObservationIgnored private var transfers: [String: Transfer] = [:]
     @ObservationIgnored private var playersByType: [String: [Player]] = [:]
     @ObservationIgnored private weak var app: AppModel?
@@ -148,10 +151,8 @@ final class Downloads {
 
     /// Where finished files go: the folder chosen in Settings, or the user's Downloads.
     var folder: URL {
-        if let chosen = app?.settings.downloadFolder, FileManager.default.fileExists(atPath: chosen) {
-            return URL(fileURLWithPath: chosen, isDirectory: true)
-        }
-        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        LocalMedia.destination(chosen: app?.settings.downloadFolder,
+                               fallback: FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
     }
 
     init(app: AppModel) {
@@ -159,6 +160,9 @@ final class Downloads {
         if let data = UserDefaults.standard.data(forKey: "downloads"), let saved = try? JSONDecoder().decode([DownloadItem].self, from: data) {
             items = saved.map { item in
                 var item = item
+                if item.state != .done, item.pendingMove != true, item.address == nil {
+                    item.address = MacSecrets.read("download." + item.id).flatMap(URL.init(string:))
+                }
                 item.inferFromName()
                 return item
             }
@@ -252,8 +256,7 @@ final class Downloads {
                 $0.promoted = nil
                 $0.state = .running
             }
-            begin(item)
-            room -= 1
+            if begin(item) { room -= 1 }
             started += 1
         }
         var next: [String: Int] = [:]
@@ -271,6 +274,8 @@ final class Downloads {
     /// Starts fetching one file. Asking for a file that is already in the list does nothing.
     func start(_ file: DownloadFile, of post: Post) {
         guard let app, !has(file) else { return }
+        guard LocalMedia.available(folder) else { return app.showToast(app.loc(.folderUnavailable)) }
+        guard LocalMedia.fileName(file.fileName) != nil else { return app.showToast(app.loc(.downloadFailed)) }
         let loc = app.loc
         var parts: [String] = []
         if let season = file.season, let episode = file.episode { parts.append(loc.episodeTag(season: season, episode: episode)) }
@@ -288,6 +293,12 @@ final class Downloads {
         item.blurhash = post.poster.blurhash
         item.added = Date()
         item.subtitlePage = post.subtitlePages.first { $0.persian && ($0.season == nil || $0.season == file.season) }?.link
+        for old in items where old.fileName == file.fileName {
+            MacSecrets.write(nil, account: "download." + old.id)
+        }
+        if !MacSecrets.write(file.url.absoluteString, account: "download." + item.id) {
+            app.showToast(loc(.secureSaveFailed))
+        }
         items.removeAll { $0.fileName == file.fileName }
         item.state = .paused
         item.queued = true
@@ -300,12 +311,21 @@ final class Downloads {
     /// Whether this file is already in the list. Its address carries a token that changes with
     /// every answer from the server, so a file is known by its name.
     func has(_ file: DownloadFile) -> Bool {
-        items.contains { $0.fileName == file.fileName && $0.state != .failed }
+        items.contains { $0.fileName == file.fileName && ($0.state != .failed || $0.pendingMove == true) }
     }
 
-    private func begin(_ item: DownloadItem) {
+    private func begin(_ item: DownloadItem) -> Bool {
         let id = item.id
-        let transfer = Transfer(id: id, address: item.address, folder: Downloads.partsFolder,
+        guard LocalMedia.available(folder) else {
+            change(id) { $0.state = .failed }
+            if let app { app.showToast(app.loc(.folderUnavailable)) }
+            return false
+        }
+        guard let address = item.address ?? MacSecrets.read("download." + id).flatMap(URL.init(string:)) else {
+            change(id) { $0.state = .failed }
+            return false
+        }
+        let transfer = Transfer(id: id, address: address, folder: Downloads.partsFolder,
                                 progress: { [weak self] received, expected in
                                     Task { @MainActor [weak self] in self?.progressed(id, received: received, expected: expected) }
                                 },
@@ -314,6 +334,7 @@ final class Downloads {
                                 })
         transfers[id] = transfer
         transfer.start(connections: connections)
+        return true
     }
 
     /// Wait for the old writer to close the partial file before allowing a fast resume.
@@ -346,7 +367,11 @@ final class Downloads {
 
     /// Back in line: it starts when there is room, and outside the download hours when they come round.
     func resume(_ id: String) {
-        guard items.contains(where: { $0.id == id }) else { return }
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        if item.pendingMove == true {
+            deliver(item, partial: Transfer.partFile(id, in: Downloads.partsFolder))
+            return
+        }
         change(id) {
             $0.state = .paused
             $0.held = nil
@@ -359,20 +384,19 @@ final class Downloads {
     /// Takes a download off the list. A finished file stays where it is unless `trashing` says
     /// it should go too; then it and its subtitles are moved to the Trash, where they can be had back.
     func remove(_ id: String, trashing: Bool = false) {
+        guard !delivering.contains(id) else { return }
         stop(id)
         // Stopping writes its record once more; the folder is cleared after that.
         let folder = Downloads.partsFolder
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { Transfer.discard(id, in: folder) }
         if let item = items.first(where: { $0.id == id }) {
-            if item.state != .done, let subtitle = item.subtitlePath {
-                // Subtitles fetched for a film that never arrived would only be litter in the folder.
-                try? FileManager.default.removeItem(atPath: subtitle)
-            } else if item.state == .done, trashing {
+            if item.state == .done, trashing {
                 for path in [item.path, item.subtitlePath].compactMap({ $0 }) where FileManager.default.fileExists(atPath: path) {
                     try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
                 }
             }
         }
+        MacSecrets.write(nil, account: "download." + id)
         items.removeAll { $0.id == id }
         pump()
     }
@@ -399,9 +423,7 @@ final class Downloads {
             var entries = queue.compactMap(streamItem)
             guard let post = item.post, let index = queue.firstIndex(where: { $0.id == item.id }), entries.count == queue.count else { return }
             if !subtitles.isEmpty { entries[index].subtitles = subtitles }
-            let left = UserDefaults.standard.double(forKey: "position.local:" + item.id)
-            let resume = left > 5 ? ContinueWatching(JSON(["file_id": "local:" + item.id, "time": left] as [String: Any])) : nil
-            app.play(PlaybackRequest(post: post, items: entries, index: index, resume: resume))
+            app.play(PlaybackRequest(post: post, items: entries, index: index, resume: nil))
         }
     }
 
@@ -463,19 +485,14 @@ final class Downloads {
         defer { pump() }
         switch outcome {
         case .done(let partial):
-            let target = free(folder.appendingPathComponent(item.fileName))
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try FileManager.default.moveItem(at: partial, to: target)
-                change(id) {
-                    $0.state = .done
-                    $0.path = target.path
-                    if $0.expected > 0 { $0.received = $0.expected }
-                }
-                if let app { app.showToast("\(app.loc(.downloadDone)): \(item.title)") }
-            } catch {
-                change(id) { $0.state = .failed }
+            change(id) {
+                $0.pendingMove = true
+                $0.state = .failed
+                $0.address = nil
             }
+            save()
+            MacSecrets.write(nil, account: "download." + id)
+            deliver(item, partial: partial)
         case .failed:
             change(id) { $0.state = .failed }
             if let app { app.showToast(app.loc(.downloadFailed)) }
@@ -490,18 +507,39 @@ final class Downloads {
     }
 
     private func save() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: "downloads")
+        let saved = items.map { item in
+            var copy = item
+            copy.address = nil
+            if copy.cover?.query != nil { copy.cover = nil }
+            if copy.poster?.query != nil { copy.poster = nil }
+            if copy.subtitlePage?.query != nil { copy.subtitlePage = nil }
+            return copy
+        }
+        if let data = try? JSONEncoder().encode(saved) { UserDefaults.standard.set(data, forKey: "downloads") }
     }
 
-    /// The address itself if nothing is there yet, else the same name with a number after it.
-    private func free(_ wanted: URL) -> URL {
-        var candidate = wanted, count = 2
-        let base = wanted.deletingPathExtension().lastPathComponent, ext = wanted.pathExtension
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = wanted.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? "\(base) \(count)" : "\(base) \(count).\(ext)")
-            count += 1
+    private func deliver(_ item: DownloadItem, partial: URL) {
+        guard delivering.insert(item.id).inserted else { return }
+        let destination = folder
+        Task {
+            defer { delivering.remove(item.id) }
+            do {
+                let target = try await Task.detached(priority: .utility) {
+                    try LocalMedia.finish(partial, name: item.fileName, folder: destination)
+                }.value
+                change(item.id) {
+                    $0.pendingMove = nil
+                    $0.state = .done
+                    $0.path = target.path
+                    if $0.expected > 0 { $0.received = $0.expected }
+                }
+                save()
+                try? FileManager.default.removeItem(at: Transfer.recordFile(item.id, in: Downloads.partsFolder))
+                if let app { app.showToast("\(app.loc(.downloadDone)): \(item.title)") }
+            } catch {
+                if let app { app.showToast(app.loc(LocalMedia.available(destination) ? .pendingMove : .folderUnavailable)) }
+            }
         }
-        return candidate
     }
 
     /// The downloads a subtitle is being looked for right now.
@@ -521,11 +559,11 @@ final class Downloads {
             let saved = await SubtitleFetcher.fetch(page: page, fileName: item.fileName, season: item.season,
                                                     episode: Episode.number(item.episode), to: target)
             seeking.remove(id)
-            if saved {
-                change(id) { $0.subtitlePath = target.path }
+            if let saved {
+                change(id) { $0.subtitlePath = saved.path }
                 save()
             }
-            if !quietly, let app { app.showToast(app.loc(saved ? .subtitleSaved : .subtitleMissing)) }
+            if !quietly, let app { app.showToast(app.loc(saved != nil ? .subtitleSaved : .subtitleMissing)) }
         }
     }
 
@@ -536,13 +574,13 @@ final class Downloads {
         var saved = 0
         for file in files {
             let target = subtitleTarget(file)
-            if let own = file.subtitle, let (data, _) = try? await URLSession.shared.data(from: own),
-               let text = SubtitleSite.text(data), text.contains("-->"),
-               (try? text.write(to: target, atomically: true, encoding: .utf8)) != nil {
+            if let own = file.subtitle, let data = await SubtitleInput.fetch(URLRequest(url: own)),
+               let text = SubSource.text(from: data, season: file.season, episode: Episode.number(file.episode)),
+               LocalMedia.writeSubtitle(Data(text.utf8), to: target) != nil {
                 saved += 1
             } else if let page = post.subtitlePages.first(where: { $0.persian && ($0.season == nil || $0.season == file.season) })?.link,
                       await SubtitleFetcher.fetch(page: page, fileName: file.fileName, season: file.season,
-                                                  episode: Episode.number(file.episode), to: target) {
+                                                  episode: Episode.number(file.episode), to: target) != nil {
                 saved += 1
             }
         }
@@ -564,12 +602,13 @@ final class Downloads {
         let folder = folder, id = item.id, fileName = item.fileName
         Task {
             let saved: String? = await Task.detached {
-                guard let (data, response) = try? await URLSession.shared.data(from: address),
-                      (response as? HTTPURLResponse)?.statusCode ?? 200 < 400, !data.isEmpty else { return nil }
-                let suggested = response.suggestedFilename.map { URL(fileURLWithPath: $0).pathExtension.lowercased() } ?? ""
-                let ext = ["srt", "vtt", "ass", "zip"].contains(suggested) ? suggested : "srt"
-                let target = folder.appendingPathComponent(URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent + ".fa." + ext)
-                return (try? data.write(to: target, options: .atomic)) != nil ? target.path : nil
+                guard let data = await SubtitleInput.fetch(URLRequest(url: address)) else { return nil }
+                let base = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+                if let text = SubSource.text(from: data, season: item.season, episode: Episode.number(item.episode)) {
+                    return LocalMedia.writeSubtitle(Data(text.utf8), to: folder.appendingPathComponent(base + ".fa.srt"))?.path
+                }
+                guard SubtitleSite.text(data)?.contains("[Events]") == true else { return nil }
+                return LocalMedia.writeSubtitle(data, to: folder.appendingPathComponent(base + ".fa.ass"))?.path
             }.value
             guard let saved else { return }
             change(id) { $0.subtitlePath = saved }
@@ -691,7 +730,9 @@ struct DownloadsView: View {
             .fixedSize()
             .padding(.leading, 10)
             Spacer(minLength: 0)
-            if let free = downloads.freeSpace {
+            if !LocalMedia.available(downloads.folder) {
+                Image(systemName: "externaldrive.badge.exclamationmark").help(loc(.folderUnavailable))
+            } else if let free = downloads.freeSpace {
                 HStack(spacing: 4) {
                     Text(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)).environment(\.layoutDirection, .leftToRight)
                     Text(loc(.freeSpace))
@@ -863,10 +904,16 @@ private struct DownloadRow: View {
                 }
             }
             .font(.app(13, .medium)).lineLimit(1)
-            if asking {
+            if downloads.delivering.contains(item.id) {
+                ProgressView().controlSize(.small)
+            } else if asking {
                 HStack(spacing: 6) {
-                    RowChoice(title: loc(.removeFromList)) { downloads.remove(item.id) }
-                    RowChoice(title: loc(.moveToTrash), symbol: "trash") { downloads.remove(item.id, trashing: true) }
+                    if item.pendingMove == true {
+                        RowChoice(title: loc(.remove), symbol: "trash") { downloads.remove(item.id) }
+                    } else {
+                        RowChoice(title: loc(.removeFromList)) { downloads.remove(item.id) }
+                        RowChoice(title: loc(.moveToTrash), symbol: "trash") { downloads.remove(item.id, trashing: true) }
+                    }
                     RowButton(symbol: "arrow.uturn.backward", help: loc(.cancel)) { asking = false }
                 }
                 .transition(.opacity)
@@ -912,7 +959,7 @@ private struct DownloadRow: View {
                 }
                 RowButton(symbol: "xmark", help: loc(.remove)) {
                     // Only a file that is there raises the question; anything else just leaves the list.
-                    if item.state == .done, !missing {
+                    if item.pendingMove == true || (item.state == .done && !missing) {
                         asking = true
                     } else {
                         downloads.remove(item.id)
@@ -951,9 +998,10 @@ private struct DownloadRow: View {
 
     private var status: String {
         let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        if downloads.delivering.contains(item.id) { return loc(.loading) }
         switch item.state {
         case .done: return item.expected > 0 ? size(item.expected) : ""
-        case .failed: return loc(.downloadFailed)
+        case .failed: return loc(item.pendingMove == true ? .pendingMove : .downloadFailed)
         case .paused where item.inQueue && downloads.queuePaused: return loc(.queuePaused) + priority
         case .paused where item.held == true || (item.queued == true && !downloads.hoursOpen): return loc(.waitingForHours) + priority
         case .paused where item.queued == true: return loc(.queued) + priority

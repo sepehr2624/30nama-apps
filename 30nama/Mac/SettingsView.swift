@@ -104,17 +104,17 @@ struct SettingsView: View {
                         }
                         // Keys the user makes on other sites, kept on this Mac; everything works without them.
                         group(loc(.services)) {
-                            keyField(loc(.subsourceKey), hint: loc(.subsourceKeyHint), service: .subsource, page: "https://subsource.net/dashboard/api", text: $subsourceKey)
+                            keyField(loc(.subsourceKey), hint: loc(.subsourceKeyHint), service: .subsource, page: "https://subsource.net/dashboard/api", text: binding(.subsource))
                             row(loc(.tmdbRegion)) {
                                 picker(TMDBRegion.allCases, selection: region, name: { loc($0.label) }) { region = $0 }
                             }
                             keyField(loc(.tmdbKey), hint: loc(.tmdbKeyHint), service: .tmdb,
                                      page: "https://www.themoviedb.org/settings/api",
-                                     text: Binding(get: { MacTMDBKey.shared.value }, set: { MacTMDBKey.shared.set($0) }))
-                            if MacTMDBKey.shared.writeFailed {
+                                     text: binding(.tmdb))
+                            if MacServiceKey.tmdb.writeFailed || MacServiceKey.gemini.writeFailed || MacServiceKey.subsource.writeFailed {
                                 Text(loc(.keyWriteFailed)).font(.app(13)).foregroundStyle(Theme.accent).padding(.horizontal, 16)
                             }
-                            keyField(loc(.geminiKey), hint: loc(.geminiKeyHint), service: .gemini, page: "https://aistudio.google.com/apikey", text: $geminiKey)
+                            keyField(loc(.geminiKey), hint: loc(.geminiKeyHint), service: .gemini, page: "https://aistudio.google.com/apikey", text: binding(.gemini))
                         }
                         group(loc(.about)) {
                             // The app looks by itself every hour; this is for when a release was
@@ -122,29 +122,20 @@ struct SettingsView: View {
                             row(loc(.version)) {
                                 Text(loc.num(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"))
                                     .font(.app(15)).foregroundStyle(Theme.text3)
-                                Button {
-                                    Task { await lookForUpdate() }
-                                } label: {
-                                    // Every state at once, unseen, so the button keeps the width of the
-                                    // longest and nothing beside it moves as the answer comes.
-                                    ZStack {
-                                        Text(loc(.checkForUpdate)).hidden()
-                                        Label(loc(.upToDate), systemImage: "checkmark").hidden()
-                                        Label(loc(.error), systemImage: "exclamationmark.triangle").hidden()
-                                        if lookingForUpdate {
-                                            ProgressView().controlSize(.small)
-                                        } else if let lookAnswer {
-                                            Label(loc(lookAnswer == .upToDate ? .upToDate : .error),
-                                                  systemImage: lookAnswer == .upToDate ? "checkmark" : "exclamationmark.triangle")
-                                        } else {
-                                            Text(loc(.checkForUpdate))
-                                        }
+                                if UpdateSignature.configured {
+                                    Button(loc(lookAnswer == .upToDate ? .upToDate : lookAnswer == .noAnswer ? .error : .checkForUpdate)) {
+                                        Task { await lookForUpdate() }
                                     }
+                                    .buttonStyle(GlassButtonStyle(height: 34))
+                                    .disabled(lookingForUpdate)
+                                } else {
+                                    Text(loc(.manualUpdates)).font(.app(12)).foregroundStyle(Theme.text3)
                                 }
-                                .buttonStyle(GlassButtonStyle(height: 34))
                             }
-                            row(loc(.whatsNew)) {
-                                Button(loc(.viewNotes)) { nav.whatsNew = true }.buttonStyle(GlassButtonStyle(height: 34))
+                            if UpdateSignature.configured {
+                                row(loc(.whatsNew)) {
+                                    Button(loc(.viewNotes)) { nav.whatsNew = true }.buttonStyle(GlassButtonStyle(height: 34))
+                                }
                             }
                             fact(loc(.apiHost), hostName)
                             row(loc(.reportProblem)) {
@@ -247,20 +238,19 @@ struct SettingsView: View {
 
 
         ---
-        30nama for Mac \(version) · macOS \(system) · \(app.settings.lang.rawValue)
+        CinemaMac \(version) · macOS \(system) · \(app.settings.lang.rawValue)
         """
-        var parts = URLComponents(string: "https://github.com/thesaikodelik/30nama-apps/issues/new")!
+        var parts = URLComponents(string: "https://github.com/sepehr2624/30nama-apps/issues/new")!
         parts.queryItems = [URLQueryItem(name: "body", value: body)]
         if let url = parts.url { NSWorkspace.shared.open(url) }
     }
 
-    /// The user's own SubSource key, read by `SubtitleFinder`. Never leaves this Mac.
-    @AppStorage("subsourceKey") private var subsourceKey = ""
+    private func binding(_ key: MacServiceKey) -> Binding<String> {
+        Binding(get: { key.value }, set: { key.set($0) })
+    }
+
     /// Shared with the country buttons on title pages.
     @AppStorage(TMDBRegion.preference) private var region = TMDBRegion.us
-    /// The user's own Gemini key, read by the player to translate subtitles. Never leaves this Mac.
-    @AppStorage(PlayerEngine.geminiKeyName) private var geminiKey = ""
-
     private func keyField(_ label: String, hint: String, service: KeyCheck.Service, page: String, text: Binding<String>) -> some View {
         KeyField(label: label, hint: hint, service: service, page: URL(string: page)!, text: text)
     }

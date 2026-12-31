@@ -9,7 +9,7 @@ final class TMDBStore {
 
     static var key: String? {
         #if os(macOS)
-        let value: String? = MacTMDBKey.shared.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value: String? = MacServiceKey.tmdb.value.trimmingCharacters(in: .whitespacesAndNewlines)
         #else
         let value = UserDefaults.standard.string(forKey: "tmdbKey")?.trimmingCharacters(in: .whitespacesAndNewlines)
         #endif
@@ -29,6 +29,8 @@ final class TMDBStore {
     /// What TMDB has for `post`, fetched the first time it is asked for. Without a key it returns
     /// once the logo is known; the trailer arrives in `known` a moment later.
     func info(for post: Post, lang: Lang) async -> TMDB.Info? {
+        // Local file titles are private, even when a key is configured.
+        guard LocalMedia.canLookUp(id: post.id, local: false) else { return nil }
         // A new key, or none: what was looked up with the old one may not hold.
         if TMDBStore.key != usedKey {
             usedKey = TMDBStore.key
@@ -128,7 +130,7 @@ final class TMDBStore {
 
     /// The list of logos, kept on disk and fetched again once a day; an old copy serves when GitHub does not answer.
     private static func loadIndex() async -> LogoIndex? {
-        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-logos.json")
+        let file = LocalMedia.cacheDirectory.appendingPathComponent("30nama-logos.json")
         let saved = try? Data(contentsOf: file)
         let age = ((try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate).map { -$0.timeIntervalSinceNow }
         if let saved, let age, age < 24 * 3600, let index = (try? JSON.parse(saved)).flatMap(LogoIndex.init) { return index }
@@ -226,7 +228,7 @@ final class TMDBStore {
 
     /// A day's file, kept on disk and fetched again once a day; an old copy serves when GitHub does not answer.
     private static func loadShard(_ shard: String) async -> JSON? {
-        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-cards", isDirectory: true)
+        let folder = LocalMedia.cacheDirectory.appendingPathComponent("30nama-cards", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("\(shard).json")
         let saved = try? Data(contentsOf: file)
@@ -247,7 +249,7 @@ final class TMDBStore {
     private enum Stored { case found(JSON), missed }
 
     static let folder: URL = {
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-tmdb", isDirectory: true)
+        let url = LocalMedia.cacheDirectory.appendingPathComponent("30nama-tmdb", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         // One file per title ever opened: those long past use go, so the folder does not only grow.
         DispatchQueue.global(qos: .utility).async {

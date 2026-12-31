@@ -10,7 +10,7 @@ struct MacRelease: Equatable {
 
     static let tagPrefix = "mac-v"
     /// Where the releases are listed. GitHub answers without a key, sixty times an hour per address.
-    static let feed = URL(string: "https://api.github.com/repos/thesaikodelik/30nama-apps/releases?per_page=10")!
+    static let feed = URL(string: "https://api.github.com/repos/sepehr2624/30nama-apps/releases?per_page=10")!
 
     /// The newest finished release in a `releases` answer that is newer than `current`. A release
     /// without its disk image and that image's signature is passed over, as if not out yet.
@@ -38,7 +38,9 @@ struct MacRelease: Equatable {
 /// developer account, so macOS does not vouch for what it downloads; this signature does instead.
 /// Only the public half of the key is here. The private half stays in the maintainer's keychain.
 enum UpdateSignature {
-    static let publicKey = "qZTK9RGsQiIYov3GDPYNvqJ1+yF6vVNL+wnxguk7LY0="
+    // Never trust the upstream project's updates for a separately distributed fork.
+    static let publicKey = Bundle.main.object(forInfoDictionaryKey: "CinemaMacUpdateKey") as? String ?? ""
+    static var configured: Bool { !publicKey.isEmpty }
 
     /// `signature` is the text of the `.sig` file: the Ed25519 signature of `data`, in base64.
     static func isValid(_ signature: String, for data: Data, publicKey: String = publicKey) -> Bool {

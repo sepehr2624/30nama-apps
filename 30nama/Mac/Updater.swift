@@ -32,7 +32,7 @@ final class Updater {
     /// opening title to be over.
     @ObservationIgnored private let opened = Date()
 
-    init() { checkPending() }
+    init() { if UpdateSignature.configured { checkPending() } }
 
     static var current: String {
         #if DEBUG
@@ -99,7 +99,7 @@ final class Updater {
     /// GitHub answers sixty times an hour per address. Nil when it did not look.
     @discardableResult
     func look(asked: Bool = false) async -> Look? {
-        guard phase == .idle, asked || (Date().timeIntervalSince(lastLook) > 3600 && Date().timeIntervalSince(opened) > 7) else { return nil }
+        guard UpdateSignature.configured, phase == .idle, asked || (Date().timeIntervalSince(lastLook) > 3600 && Date().timeIntervalSince(opened) > 7) else { return nil }
         lastLook = Date()
         let test = Updater.testFeed
         if let test { Updater.log("looking at the test feed \(test.absoluteString)") }
@@ -125,6 +125,7 @@ final class Updater {
     }
 
     private func feed() async -> JSON? {
+        guard UpdateSignature.configured else { return nil }
         var request = URLRequest(url: Updater.testFeed ?? MacRelease.feed)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
@@ -144,7 +145,7 @@ final class Updater {
     }
 
     func install() {
-        guard case .available(let release) = phase else { return }
+        guard UpdateSignature.configured, case .available(let release) = phase else { return }
         guard canReplace else {
             Updater.log("cannot write where the app is (\(Bundle.main.bundleURL.deletingLastPathComponent().path)): opened the release page")
             NSWorkspace.shared.open(release.page)

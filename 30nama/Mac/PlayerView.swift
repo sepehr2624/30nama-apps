@@ -331,7 +331,7 @@ struct PlayerView: View {
         HStack(spacing: 14) {
             RoundButton(symbol: "chevron.backward", help: loc(.back), hintBelow: true) { engine.close() }
             VStack(alignment: .leading, spacing: 2) {
-                PlayerTitle(post: engine.post)
+                PlayerTitle(post: engine.post, local: engine.current.token == PlayerEngine.localToken)
                 if let line = episodeLine(engine) {
                     Text(line).font(.app(14, .medium)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
                 }
@@ -1183,6 +1183,7 @@ private struct SkipPill: View {
 /// until then, or where there is none.
 private struct PlayerTitle: View {
     let post: Post
+    let local: Bool
 
     @Environment(\.loc) private var loc
     @State private var logo: PlatformImage?
@@ -1203,6 +1204,7 @@ private struct PlayerTitle: View {
         }
         .animation(.easeOut(duration: 0.3), value: logo != nil)
         .task(id: post.id) {
+            guard LocalMedia.canLookUp(id: post.id, local: local) else { return }
             let info = await TMDBStore.shared.info(for: post, lang: loc.lang)
             guard let url = info?.logo, let image = await ImagePipeline.shared.image(url, maxPixel: 600) else { return }
             logo = image

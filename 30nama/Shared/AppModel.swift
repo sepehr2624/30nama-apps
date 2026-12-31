@@ -167,71 +167,58 @@ enum SessionStore {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
 
-    #if os(macOS)
-    /// A Mac build signed to run locally is a different app, as far as the keychain can tell,
-    /// every time it is built, and the keychain would ask for the login password after each
-    /// update. Only a build signed by a team uses it; the others keep the token in a file that
-    /// nobody but the user can read.
-    static let keychainFits: Bool = {
-        var code: SecCode?
-        var fixed: SecStaticCode?
-        var info: CFDictionary?
-        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
-              SecCodeCopyStaticCode(code, [], &fixed) == errSecSuccess, let fixed,
-              SecCodeCopySigningInformation(fixed, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let signing = info as? [String: Any] else { return false }
-        return signing[kSecCodeInfoTeamIdentifier as String] != nil
-    }()
-
-    private static var file: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(service, isDirectory: true).appendingPathComponent("session")
-    }
-
-    private static func writeFile(_ token: String) -> Bool {
-        let manager = FileManager.default
-        try? manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        return manager.createFile(atPath: file.path, contents: Data(token.utf8), attributes: [.posixPermissions: 0o600])
-    }
-    #else
-    private static let keychainFits = true
-    #endif
-
     private static func keep(_ token: String) -> Bool {
         #if os(macOS)
-        if !keychainFits { return writeFile(token) }
-        #endif
+        return MacSecrets.write(token, account: account)
+        #else
         SecItemDelete(query as CFDictionary)
         var add = query
         add[kSecValueData as String] = Data(token.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        #endif
     }
 
     private static func kept() -> String? {
         #if os(macOS)
-        if !keychainFits { return (try? Data(contentsOf: file)).flatMap { String(data: $0, encoding: .utf8) } }
-        #endif
+        return MacSecrets.read(account)
+        #else
         var read = query
         read[kSecReturnData as String] = true
         read[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
         guard SecItemCopyMatching(read as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+        #endif
     }
 
-    static func save(_ user: User) {
+    @discardableResult
+    static func save(_ user: User) -> Bool {
         let stored = keep(user.token)
         let d = UserDefaults.standard
+        #if os(macOS)
+        d.removeObject(forKey: "session.token")
+        d.set(!stored, forKey: "session.signedOut")
+        guard stored else {
+            d.removeObject(forKey: "session.profile")
+            return false
+        }
+        #else
         // Without Keychain access (unsigned development builds) fall back to the defaults store.
         d.set(stored ? nil : user.token, forKey: "session.token")
+        #endif
         d.set(["id": user.id, "name": user.name, "type": user.type, "expiry": user.expiry, "expiryLocal": user.expiryLocal,
                "avatar": user.avatar?.absoluteString].compactMapValues { $0 }, forKey: "session.profile")
+        return true
     }
 
     static func load() -> User? {
         let d = UserDefaults.standard
+        #if os(macOS)
+        guard !d.bool(forKey: "session.signedOut"), let token = kept(), !token.isEmpty else { return nil }
+        #else
         guard let token = kept() ?? d.string(forKey: "session.token"), !token.isEmpty else { return nil }
+        #endif
         let p = d.dictionary(forKey: "session.profile") as? [String: String] ?? [:]
         return User(JSON(["user_session": token, "user_id": p["id"], "user_name": p["name"], "user_type": p["type"], "user_expire": p["expiry"],
                           "user_expire_local": p["expiryLocal"], "user_avatar": p["avatar"]].compactMapValues { $0 }))
@@ -239,8 +226,8 @@ enum SessionStore {
 
     static func clear() {
         #if os(macOS)
-        try? FileManager.default.removeItem(at: file)
-        if keychainFits { SecItemDelete(query as CFDictionary) }
+        UserDefaults.standard.set(true, forKey: "session.signedOut")
+        MacSecrets.write(nil, account: account)
         #else
         SecItemDelete(query as CFDictionary)
         #endif
@@ -318,6 +305,12 @@ final class AppModel {
 
     func boot() async {
         phase = .booting
+        #if DEBUG && os(macOS)
+        if ProcessInfo.processInfo.environment["NAMA_OFFLINE"] == "1" {
+            phase = .failed
+            return
+        }
+        #endif
         await api.setLanguage(settings.lang)
         await api.setSessionExpiredHandler { [weak self] in
             Task { @MainActor in self?.sessionExpired() }
@@ -354,8 +347,9 @@ final class AppModel {
     private func refreshProfile() async {
         guard let token = user?.token, let e = try? await api.call("user"), e.success,
               let fresh = User(e.result, fallbackToken: token) else { return }
+        guard user?.token == token else { return }
         user = fresh
-        SessionStore.save(fresh)
+        if !SessionStore.save(fresh) { showToast(loc(.secureSaveFailed)) }
     }
 
     /// Completes a QR sign-in. The login call returns only a token; the profile follows.
@@ -367,7 +361,7 @@ final class AppModel {
         }
         guard let signedIn else { return }
         user = signedIn
-        SessionStore.save(signedIn)
+        if !SessionStore.save(signedIn) { showToast(loc(.secureSaveFailed)) }
         update { $0.guest = false }
         homeCache = nil
         contentVersion += 1
@@ -446,7 +440,7 @@ final class AppModel {
     // MARK: Shared data
 
     private func homeFile(_ lang: Lang) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("home-\(lang.rawValue).json")
+        LocalMedia.cacheDirectory.appendingPathComponent("home-\(lang.rawValue).json")
     }
 
     /// The home page as it was last fetched, read from disk: shown at once on launch, under the
@@ -502,7 +496,7 @@ final class AppModel {
         let key = TMDBStore.key
         if trending == nil || trending?.key != key {
             let api = api
-            let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            let file = LocalMedia.cacheDirectory
                 .appendingPathComponent(key == nil ? "trending-public.json" : "trending.json")
             trending = (key, Trending(key: key, cacheFile: file) { query in
                 try await api.get("search", ["query": query, "streamonly": APIClient.streamOnly(false), "page": "1"], background: true)

@@ -9,7 +9,11 @@ final class SubtitleFinder {
 
     /// The user's own key, if they made one. Kept on this device only.
     static var key: String? {
+        #if os(macOS)
+        let value: String? = MacServiceKey.subsource.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        #else
         let value = UserDefaults.standard.string(forKey: "subsourceKey")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        #endif
         return value?.isEmpty == false ? value : nil
     }
 
@@ -89,9 +93,7 @@ final class SubtitleFinder {
     private func fetch(_ request: URLRequest) async -> Data? {
         var request = request
         request.setValue(SubtitleFinder.agent, forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { return nil }
-        return data
+        return await SubtitleInput.fetch(request)
     }
 
     private func json(_ request: URLRequest) async -> JSON? {

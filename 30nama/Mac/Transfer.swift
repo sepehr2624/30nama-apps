@@ -353,7 +353,8 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         try? file?.synchronize()
         try? file?.close()
         file = nil
-        try? FileManager.default.removeItem(at: recordFile)
+        // Keep the completion record until the destination accepts the file.
+        save()
         session.finishTasksAndInvalidate()
         report(force: true)
         finished(.done(part))

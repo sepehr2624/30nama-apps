@@ -28,6 +28,7 @@ enum S: String, CaseIterable {
     case persianAndEnglish, englishAndPersian, subtitleFont, systemFont, openLocalVideo, localVideoHint, useStreamSubtitle
     case audio, audioStereo, audioSurround, audioOriginal
     case speed, subtitleTiming, subtitleFile, pictureInPicture, alwaysOnTop, fullScreen, reset
+    case manualUpdates, folderUnavailable, pendingMove, secureSaveFailed, offlineLibrary
     case effects, effectsAuto, effectsFull, effectsLight
     case resourceMode, resourceAuto, batterySaver, balanced, highPerformance, artworkBudget
     case pauseQueue, resumeQueue, queuePaused, downloadNext, remainingTime
@@ -208,6 +209,11 @@ struct Loc: Equatable {
         .signOutTitle: "Sign out?", .signOutBody: "You will need to scan a new code to sign in again.",
         .cancel: "Cancel",
         .titleUpdates: "What changed",
+        .manualUpdates: "Manual updates only",
+        .folderUnavailable: "Download folder unavailable. Reconnect the drive or choose another folder.",
+        .pendingMove: "File received. Retry saving it.",
+        .secureSaveFailed: "Keychain unavailable. This session will not be saved.",
+        .offlineLibrary: "Offline downloads",
         .queued: "In queue", .downloadsAtOnce: "Downloads at once",
         .pauseQueue: "Pause queue", .resumeQueue: "Resume queue", .queuePaused: "Queue paused",
         .downloadNext: "Download next", .remainingTime: "left",
@@ -331,6 +337,11 @@ struct Loc: Equatable {
         .signOutTitle: "از حساب خارج می‌شوید؟", .signOutBody: "برای ورود دوباره باید کد جدیدی اسکن کنید.",
         .cancel: "انصراف",
         .titleUpdates: "تغییرات این عنوان",
+        .manualUpdates: "به‌روزرسانی دستی",
+        .folderUnavailable: "پوشهٔ دانلود در دسترس نیست. دیسک را وصل کنید یا پوشهٔ دیگری انتخاب کنید.",
+        .pendingMove: "دریافت کامل شد. ذخیره را دوباره امتحان کنید.",
+        .secureSaveFailed: "دسترسی به Keychain ممکن نشد. این نشست ذخیره نمی‌شود.",
+        .offlineLibrary: "دانلودهای آفلاین",
         .queued: "در صف", .downloadsAtOnce: "دانلود هم‌زمان",
         .pauseQueue: "توقف صف", .resumeQueue: "ادامهٔ صف", .queuePaused: "صف متوقف است",
         .downloadNext: "انتقال به ابتدای صف", .remainingTime: "مانده",
@@ -454,6 +465,11 @@ struct Loc: Equatable {
         .signOutTitle: "تسجيل الخروج؟", .signOutBody: "ستحتاج إلى مسح رمز جديد لتسجيل الدخول مرة أخرى.",
         .cancel: "إلغاء",
         .titleUpdates: "ما الذي تغيّر",
+        .manualUpdates: "تحديث يدوي فقط",
+        .folderUnavailable: "مجلد التنزيل غير متاح. أعد توصيل القرص أو اختر مجلدًا آخر.",
+        .pendingMove: "اكتمل التنزيل. أعد محاولة الحفظ.",
+        .secureSaveFailed: "تعذر الوصول إلى Keychain. لن تُحفظ الجلسة.",
+        .offlineLibrary: "التنزيلات دون اتصال",
         .queued: "في قائمة الانتظار", .downloadsAtOnce: "التنزيلات المتزامنة",
         .pauseQueue: "إيقاف القائمة مؤقتًا", .resumeQueue: "استئناف القائمة", .queuePaused: "القائمة متوقفة",
         .downloadNext: "التنزيل تاليًا", .remainingTime: "متبقٍ",

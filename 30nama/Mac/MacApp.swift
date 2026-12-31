@@ -25,7 +25,7 @@ struct NamaMacApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(openVideo: openVideo)
                 .environment(app)
                 .environment(downloads)
                 .environment(updater)
@@ -44,6 +44,7 @@ struct NamaMacApp: App {
                 // a release could otherwise wait half a day to be seen. The first look waits for the
                 // opening title to be over, so the news is seen arriving.
                 .task {
+                    guard UpdateSignature.configured else { return }
                     try? await Task.sleep(for: .seconds(8))
                     while !Task.isCancelled {
                         await updater.look()
@@ -110,6 +111,7 @@ struct NamaMacApp: App {
 }
 
 struct RootView: View {
+    let openVideo: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -144,9 +146,17 @@ struct RootView: View {
                 // whose glass would show a spinner through it.
                 if splashGone { ProgressView() }
             case .failed:
-                ErrorState(message: "\(app.loc(.noConnection)). \(app.loc(.tryAgain))") {
-                    Task { await app.boot() }
-                }
+                DownloadsView()
+                    .overlay(alignment: .top) {
+                        HStack(spacing: 16) {
+                            Text(app.loc(.offlineLibrary)).font(.app(16, .semibold))
+                            Button(app.loc(.openLocalVideo), action: openVideo)
+                            Button(app.loc(.retry)) { Task { await app.boot() } }
+                        }
+                        .buttonStyle(GlassButtonStyle(height: 34))
+                        .padding(.top, 34)
+                    }
+                    .opacity(app.playback == nil ? 1 : 0)
             case .login:
                 LoginView()
             case .main:

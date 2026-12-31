@@ -3,5 +3,6 @@
 // The bundle id lives here, not on the target, so Local.xcconfig can replace it.
 DEVELOPMENT_TEAM =
 PRODUCT_BUNDLE_IDENTIFIER = app.30nama.tv
+PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*] = org.cinemamac.local
 NAMA_SITE_KEY =
 #include? "Local.xcconfig"

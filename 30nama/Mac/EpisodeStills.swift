@@ -19,7 +19,7 @@ final class EpisodeStills {
 
     private static let maxBytes = 20 * 1024 * 1024
     static let folder: URL = {
-        let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-frames", isDirectory: true)
+        let url = LocalMedia.cacheDirectory.appendingPathComponent("30nama-frames", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()

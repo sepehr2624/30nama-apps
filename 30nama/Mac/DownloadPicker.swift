@@ -484,14 +484,12 @@ enum SubtitleFetcher {
         var request = URLRequest(url: url)
         request.setValue(agent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 25
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode ?? 0 < 400 else { return nil }
-        return data
+        return await SubtitleInput.fetch(request)
     }
 
     /// - Parameter page: the site's listing for this film or season.
-    /// - Returns: whether a subtitle in time with this copy was found and written to `target`.
-    static func fetch(page: URL, fileName: String, season: Int?, episode: Int?, to target: URL) async -> Bool {
+    /// Returns the actual filename, including any collision suffix.
+    static func fetch(page: URL, fileName: String, season: Int?, episode: Int?, to target: URL) async -> URL? {
         // Addresses 30nama links to may be in the site's old form ("season=1").
         let page = SubSource.current(page)
         guard let listing = await get(page).flatMap({ String(data: $0, encoding: .utf8) }),
@@ -499,41 +497,10 @@ enum SubtitleFetcher {
               let own = URL(string: entry.path, relativeTo: page)?.absoluteURL,
               let detail = await get(own).flatMap({ String(data: $0, encoding: .utf8) }),
               let address = SubtitleSite.download(in: detail),
-              let archive = await get(address) else { return false }
-        return await Task.detached { unpack(archive, season: season, episode: episode, to: target) }.value
-    }
-
-    /// The site hands out an archive. The right file is taken out of it and rewritten as UTF-8,
-    /// which every player reads.
-    private static func unpack(_ archive: Data, season: Int?, episode: Int?, to target: URL) -> Bool {
-        let manager = FileManager.default
-        func write(_ data: Data) -> Bool {
-            guard let text = SubtitleSite.text(data), text.contains("-->") else { return false }
-            try? manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            return (try? text.write(to: target, atomically: true, encoding: .utf8)) != nil
-        }
-        // Not an archive: the subtitle itself.
-        guard archive.starts(with: [0x50, 0x4B]) else { return write(archive) }
-        let work = manager.temporaryDirectory.appendingPathComponent("30nama-subtitle-" + UUID().uuidString, isDirectory: true)
-        defer { try? manager.removeItem(at: work) }
-        let packed = work.appendingPathComponent("subtitle.zip"), open = work.appendingPathComponent("open", isDirectory: true)
-        do {
-            try manager.createDirectory(at: open, withIntermediateDirectories: true)
-            try archive.write(to: packed)
-            let unzip = Process()
-            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            // Paths inside the archive are dropped, so nothing can be written outside the work folder.
-            unzip.arguments = ["-o", "-qq", "-j", packed.path, "-d", open.path]
-            unzip.standardOutput = FileHandle.nullDevice
-            unzip.standardError = FileHandle.nullDevice
-            try unzip.run()
-            unzip.waitUntilExit()
-        } catch {
-            return false
-        }
-        let names = (try? manager.contentsOfDirectory(atPath: open.path)) ?? []
-        guard let name = SubtitleSite.pick(from: names, season: season, episode: episode),
-              let data = try? Data(contentsOf: open.appendingPathComponent(name)) else { return false }
-        return write(data)
+              let archive = await get(address) else { return nil }
+        return await Task.detached {
+            guard let text = SubSource.text(from: archive, season: season, episode: episode) else { return nil as URL? }
+            return LocalMedia.writeSubtitle(Data(text.utf8), to: target)
+        }.value
     }
 }

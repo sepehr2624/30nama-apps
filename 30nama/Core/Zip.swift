@@ -7,14 +7,17 @@ import Compression
 enum Zip {
     /// Larger than any subtitle file; an entry that says it is bigger is not unpacked. The size is
     /// what the archive claims, and an archive from a stranger may claim anything.
-    static let largest = 20 * 1024 * 1024
+    static let largest = SubtitleInput.limit
 
     /// Name and contents of every file in `data`. Folders are left out, and so is anything that
     /// cannot be read; names keep only their last part, so nothing points outside where it is put.
     static func files(in data: Data) -> [(name: String, data: Data)] {
+        guard data.count <= largest else { return [] }
         let bytes = [UInt8](data)
         guard let end = endRecord(bytes) else { return [] }
         let count = Int(u16(bytes, end + 10))
+        guard count <= 512 else { return [] }
+        var remaining = 32 * 1024 * 1024
         var at = Int(u32(bytes, end + 16))
         var out: [(String, Data)] = []
         for _ in 0..<count {
@@ -30,6 +33,8 @@ enum Zip {
             guard !name.hasSuffix("/"), size <= largest, local + 30 <= bytes.count, u32(bytes, local) == 0x0403_4B50 else { continue }
             let start = local + 30 + Int(u16(bytes, local + 26)) + Int(u16(bytes, local + 28))
             guard start + packed <= bytes.count else { continue }
+            guard size <= remaining, packed <= largest, method != 0 || packed == size else { return [] }
+            remaining -= size
             let body = Data(bytes[start..<(start + packed)])
             let file: Data?
             switch method {
@@ -57,6 +62,7 @@ enum Zip {
     /// Raw deflate, which is what Compression's zlib setting reads.
     private static func inflate(_ data: Data, size: Int) -> Data? {
         guard size > 0 else { return Data() }
+        guard !data.isEmpty else { return nil }
         var out = Data(count: size)
         let written = out.withUnsafeMutableBytes { target in
             data.withUnsafeBytes { source in

@@ -89,7 +89,6 @@ final class PlayerEngine {
     static let found = "found:"
     /// The English subtitle put into Persian (or Arabic) by Gemini, with the viewer's own key.
     static let machine = "machine"
-    static let geminiKeyName = "geminiKey"
 
     /// Persian subtitles found on SubSource for an item 30nama gives none for, best first.
     private(set) var foundSubtitles: [SubSource.Candidate] = []
@@ -191,6 +190,7 @@ final class PlayerEngine {
             MainActor.assumeIsolated {
                 self?.report()
                 self?.keepPoint()
+                self?.saveLocalPosition()
             }
         }
         #if DEBUG
@@ -242,6 +242,18 @@ final class PlayerEngine {
         refreshLines(at: time)
     }
 
+    @ObservationIgnored private var finishedLocally = false
+
+    private func saveLocalPosition() {
+        guard items.indices.contains(index), current.token == Self.localToken else { return }
+        let key = "position." + current.fileID
+        if finishedLocally {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if duration > 0 {
+            UserDefaults.standard.set(LocalMedia.resume(seconds: time, duration: duration), forKey: key)
+        }
+    }
+
     /// This device's own record of where the title was left (`Resume`), to the second.
     private func keepPoint() {
         guard items.indices.contains(index), current.token != PlayerEngine.localToken, playback.position > 5 else { return }
@@ -267,9 +279,7 @@ final class PlayerEngine {
         preview.close()
         report()
         keepPoint()
-        if items.indices.contains(index), current.token == PlayerEngine.localToken {
-            UserDefaults.standard.set(time, forKey: "position." + current.fileID)
-        }
+        saveLocalPosition()
         heartbeat?.invalidate()
         subtitleTask?.cancel()
         sleepTask?.cancel()
@@ -344,6 +354,8 @@ final class PlayerEngine {
         // Arrow presses still being added up were for the item that was playing.
         dropPendingSkip()
         report()
+        saveLocalPosition()
+        finishedLocally = false
         index = i
         reportedTime = 0
         markedWatched = false
@@ -447,6 +459,9 @@ final class PlayerEngine {
     }
 
     private func resumePosition() -> Double? {
+        if current.token == Self.localToken {
+            return LocalMedia.resume(seconds: UserDefaults.standard.double(forKey: "position." + current.fileID), duration: 0)
+        }
         guard let resume, resume.fileID == current.fileID, resume.time > 5 else { return nil }
         // Left in the closing credits: start over rather than resume into the end.
         if resume.duration > 0, resume.time > resume.duration * 0.97 { return nil }
@@ -496,6 +511,8 @@ final class PlayerEngine {
     }
 
     private func finished() {
+        finishedLocally = true
+        saveLocalPosition()
         if sleep == .endOfEpisode {
             sleep = .off
             return close()
@@ -714,6 +731,10 @@ final class PlayerEngine {
         let length = playback.duration
         if length > 0, length != duration {
             duration = length
+            if current.token == Self.localToken, let until = startOverBefore, until - 10 >= length * 0.97 {
+                seek(to: 0)
+                return
+            }
             announce()
         }
         let waiting = playback.waiting
@@ -836,8 +857,8 @@ final class PlayerEngine {
     // MARK: Machine translation
 
     private var geminiKey: String? {
-        let key = UserDefaults.standard.string(forKey: PlayerEngine.geminiKeyName)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return key?.isEmpty == false ? key : nil
+        let key = MacServiceKey.gemini.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
     }
 
     var translationTarget: Lang { Translation.target(loc.lang) }
@@ -853,7 +874,7 @@ final class PlayerEngine {
     /// The English lines at once, then batch after batch put in as it arrives: from where the
     /// viewer is, onwards, then the part before. Kept on disk, so a film is translated once.
     private func translate() {
-        guard let key = geminiKey, let url = current.subtitles["en"] else { return }
+        guard current.token != Self.localToken, let key = geminiKey, let url = current.subtitles["en"] else { return }
         let target = translationTarget, title = post.titleEnglish ?? post.title(.en), item = index
         let gemini = Gemini(transport: APIClient.urlSessionTransport(), folder: PlayerEngine.translations)
         subtitleTask = Task { [weak self] in
@@ -862,7 +883,7 @@ final class PlayerEngine {
             if let cached = self.subtitleCache[url] {
                 cues = cached.cues
             } else {
-                guard let (data, _) = try? await URLSession.shared.data(from: url) else {
+                guard let data = await SubtitleInput.fetch(URLRequest(url: url)) else {
                     if !Task.isCancelled { self.app.showToast(self.loc(.subFailed)) }
                     return
                 }
@@ -892,7 +913,7 @@ final class PlayerEngine {
         }
     }
 
-    static let translations = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-translations", isDirectory: true)
+    static let translations = LocalMedia.cacheDirectory.appendingPathComponent("30nama-translations", isDirectory: true)
 
     func selectSubtitle(_ requested: String, remember: Bool) {
         let mode = SubtitleMode(rawValue: requested)
@@ -966,17 +987,13 @@ final class PlayerEngine {
     }
 
     nonisolated private static func readSubtitle(_ url: URL) async -> SubtitleTrack? {
-        let data: Data
-        do {
-            if url.isFileURL {
-                data = try Data(contentsOf: url)
-            } else {
-                let (bytes, response) = try await URLSession.shared.data(from: url)
-                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { return nil }
-                data = bytes
-            }
-        } catch { return nil }
-        guard !Task.isCancelled else { return nil }
+        let input: Data?
+        if url.isFileURL {
+            input = SubtitleInput.local(url)
+        } else {
+            input = await SubtitleInput.fetch(URLRequest(url: url))
+        }
+        guard !Task.isCancelled, let data = input else { return nil }
         let parsed = SubtitleTrack(vtt: SubtitleSite.text(data) ?? String(decoding: data, as: UTF8.self))
         return parsed.cues.isEmpty ? nil : parsed
     }
@@ -1001,7 +1018,7 @@ final class PlayerEngine {
     /// SubRip or WebVTT. Persian files are often not UTF-8, so the Arabic Windows code page is tried next.
     func loadSubtitleFile(_ url: URL, for mode: SubtitleMode? = nil) {
         guard url.isFileURL, ["srt", "vtt"].contains(url.pathExtension.lowercased()),
-              let data = try? Data(contentsOf: url), let text = SubtitleSite.text(data) else {
+              let data = SubtitleInput.local(url), let text = SubtitleSite.text(data) else {
             return app.showToast(loc(.subFailed))
         }
         let parsed = SubtitleTrack(vtt: text)
