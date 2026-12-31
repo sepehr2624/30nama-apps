@@ -54,7 +54,7 @@ final class PlayerEngine {
     private(set) var speed: Float = 1
     private(set) var volume: Float = 1
     private(set) var muted = false
-    private(set) var cue = ""
+    private(set) var lines = SubtitleLines()
     private(set) var offer: Offer?
     /// A title resumed part-way offers to start over until ten seconds after where it resumed.
     private(set) var startOverBefore: Double?
@@ -62,7 +62,10 @@ final class PlayerEngine {
     private(set) var countdown: Double?
     private(set) var subtitleLanguage: String
     /// Seconds the subtitles are shown later (or, negative, earlier) than their file says.
-    private(set) var subtitleOffset = 0.0
+    private(set) var timing = SubtitleTiming()
+    private(set) var localNames: [String: String] = [:]
+    @ObservationIgnored private var localTracks: [String: SubtitleTrack] = [:]
+    @ObservationIgnored private var englishTrack = SubtitleTrack()
     private(set) var subtitleFileName: String?
     private(set) var pictureInPicture = false
     private(set) var pinned = false
@@ -205,7 +208,6 @@ final class PlayerEngine {
         #endif
         if let kept = UserDefaults.standard.dictionary(forKey: seriesKey) {
             if let value = kept["speed"] as? Double { speed = Float(value) }
-            if let value = kept["subtitleOffset"] as? Double { subtitleOffset = value }
         }
         if items.isEmpty { close() } else { start(index) }
     }
@@ -222,9 +224,22 @@ final class PlayerEngine {
     }
 
     private func keepSeriesChoices() {
-        let kept = ["speed": Double(speed), "subtitleOffset": subtitleOffset]
-        UserDefaults.standard.set(kept, forKey: seriesKey)
-        if let fileKey { UserDefaults.standard.set(kept, forKey: fileKey) }
+        let defaults = UserDefaults.standard
+        var series = defaults.dictionary(forKey: seriesKey) ?? [:]
+        series["speed"] = Double(speed)
+        let kept = ["subtitleOffset": timing.persian, "englishOffset": timing.english]
+        if let fileKey {
+            defaults.set(kept, forKey: fileKey)
+        } else {
+            series.merge(kept) { _, new in new }
+        }
+        defaults.set(series, forKey: seriesKey)
+    }
+
+    private func restoreTiming() {
+        let saved = UserDefaults.standard.dictionary(forKey: fileKey ?? seriesKey)
+        timing = SubtitleTiming(saved: saved ?? UserDefaults.standard.dictionary(forKey: seriesKey) ?? [:])
+        refreshLines(at: time)
     }
 
     /// This device's own record of where the title was left (`Resume`), to the second.
@@ -352,6 +367,7 @@ final class PlayerEngine {
         // there is none, or where it would not play (`failed`).
         playingDirect = false
         direct = nil
+        restoreTiming()
         if app.settings.maxQuality, current.token != PlayerEngine.localToken {
             if downloads == nil { askForDownloads(then: quality, at: from) } else { playDirect(or: quality, at: from) }
         } else {
@@ -361,11 +377,19 @@ final class PlayerEngine {
         // A file belongs to the episode it was picked for.
         fileTrack = nil
         subtitleFileName = nil
+        localNames = [:]
+        localTracks = [:]
         // A machine translation goes on to the next episode only when that one has no Persian of
         // its own and an English one to start from.
         let kept = subtitleLanguage == PlayerEngine.fileSubtitle || subtitleLanguage.hasPrefix(PlayerEngine.inFile) || subtitleLanguage.hasPrefix(PlayerEngine.found)
             || (subtitleLanguage == PlayerEngine.machine && (current.subtitles["fa"] != nil || current.subtitles["en"] == nil))
-        selectSubtitle(kept ? app.settings.defaultSubtitle : subtitleLanguage, remember: false)
+        let preferred = app.settings.defaultSubtitle
+        let wantsBoth = SubtitleMode(rawValue: preferred)?.dual == true
+        if current.token == PlayerEngine.localToken, current.fileID.hasPrefix("local:video-"), !current.subtitles.isEmpty {
+            selectSubtitle(wantsBoth ? preferred : SubtitleMode.both.rawValue, remember: false)
+        } else {
+            selectSubtitle(kept || wantsBoth ? preferred : subtitleLanguage, remember: false)
+        }
         lookForSubtitles()
     }
 
@@ -401,9 +425,7 @@ final class PlayerEngine {
         playingDirect = true
         load(direct, at: position)
         // This file's own subtitle timing, where it has one.
-        if let fileKey, let kept = UserDefaults.standard.dictionary(forKey: fileKey), let offset = kept["subtitleOffset"] as? Double {
-            subtitleOffset = offset
-        }
+        restoreTiming()
         // A file 30nama's server does not open (out of reach, or slow to answer) gives way to the stream.
         let item = index
         Task { [weak self] in
@@ -419,7 +441,7 @@ final class PlayerEngine {
         guard playingDirect, let stream = current.quality(preferAdaptive: app.settings.preferAdaptive, screenLines: PlayerEngine.screenLines, cap: app.settings.qualityCap) else { return false }
         let at = playback.position > 1 ? playback.position : time > 1 ? time : nil
         playingDirect = false
-        if let kept = UserDefaults.standard.dictionary(forKey: seriesKey), let offset = kept["subtitleOffset"] as? Double { subtitleOffset = offset }
+        restoreTiming()
         load(stream, at: at)
         return true
     }
@@ -517,6 +539,7 @@ final class PlayerEngine {
         startOverBefore = nil
         let target = max(0, duration > 0 ? min(seconds, duration - 1) : seconds)
         time = target
+        refreshLines(at: target)
         playback.seek(to: target)
         announce()
     }
@@ -594,13 +617,9 @@ final class PlayerEngine {
     func selectQuality(_ option: Quality) {
         guard option != quality else { return }
         let at = currentPosition
-        let wasDirect = playingDirect
         playingDirect = option == direct
-        // Back on the stream: its own subtitle timing, not the file's.
-        if wasDirect, !playingDirect, let kept = UserDefaults.standard.dictionary(forKey: seriesKey), let offset = kept["subtitleOffset"] as? Double {
-            subtitleOffset = offset
-        }
         load(option, at: at)
+        restoreTiming()
     }
 
     func selectMix(_ option: AudioMix) {
@@ -714,8 +733,7 @@ final class PlayerEngine {
             app.setWatched(current.fileID, true)
         }
 
-        let text = track.text(at: seconds - subtitleOffset)
-        if text != cue { cue = text }
+        refreshLines(at: seconds)
 
         var due: Offer?
         var left: Double?
@@ -767,8 +785,20 @@ final class PlayerEngine {
 
     // MARK: Subtitles
 
-    /// Languages the stream offers, in the order they are listed.
-    var subtitleLanguages: [String] { ["fa", "en"].filter { current.subtitles[$0] != nil } }
+    var subtitleMode: SubtitleMode { SubtitleMode(rawValue: subtitleLanguage) ?? .persian }
+
+    var subtitleLanguages: [SubtitleMode] {
+        var modes = [SubtitleMode.persian, .english].filter {
+            localTracks[$0.rawValue] != nil || current.subtitles[$0.rawValue] != nil
+        }
+        if modes.count == 2 { modes += [.both, .englishFirst] }
+        return modes
+    }
+
+    private func refreshLines(at seconds: Double) {
+        let next = SubtitleTrack.together(track, englishTrack, at: seconds, timing: timing)
+        if next != lines { lines = next }
+    }
 
     func selectAudioTrack(_ id: Int) {
         audioTrack = id
@@ -797,7 +827,7 @@ final class PlayerEngine {
             guard let self, !Task.isCancelled, !self.closed, self.index == item else { return }
             self.findingSubtitles = false
             self.foundSubtitles = Array(list.prefix(8))
-            if let best = list.first, self.subtitleLanguage == "fa" {
+            if let best = list.first, self.subtitleLanguage == "fa", self.localTracks["fa"] == nil {
                 self.selectSubtitle(PlayerEngine.found + best.id, remember: false)
             }
         }
@@ -842,6 +872,7 @@ final class PlayerEngine {
             }
             guard !Task.isCancelled, self.subtitleLanguage == PlayerEngine.machine, self.index == item else { return }
             self.track = SubtitleTrack(cues: cues)
+            self.refreshLines(at: self.time)
             let start = Translation.batch(at: self.time, in: cues)
             for n in Translation.order(count: Translation.batchCount(cues), start: start) {
                 let outcome = await gemini.translate(key: key, source: url.lastPathComponent + "|" + self.current.fileID, target: target,
@@ -851,6 +882,7 @@ final class PlayerEngine {
                 case .lines(let lines):
                     cues = Translation.apply(cues, batch: n, lines: lines)
                     self.track = SubtitleTrack(cues: cues)
+                    self.refreshLines(at: self.time)
                 case .rejected:
                     return self.app.showToast(self.loc(.keyRejected))
                 case .unavailable:
@@ -862,7 +894,10 @@ final class PlayerEngine {
 
     static let translations = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-translations", isDirectory: true)
 
-    func selectSubtitle(_ language: String, remember: Bool) {
+    func selectSubtitle(_ requested: String, remember: Bool) {
+        let mode = SubtitleMode(rawValue: requested)
+        let available = subtitleLanguages
+        let language = mode?.available(persian: available.contains(.persian), english: available.contains(.english)).rawValue ?? requested
         subtitleLanguage = language
         let inFile = language.hasPrefix(PlayerEngine.inFile)
         // A subtitle found for this title is remembered as Persian, which is what it is.
@@ -870,7 +905,8 @@ final class PlayerEngine {
         if remember, language != PlayerEngine.fileSubtitle, language != PlayerEngine.machine, !inFile { app.update { $0.defaultSubtitle = chosen } }
         subtitleTask?.cancel()
         track = SubtitleTrack()
-        cue = ""
+        englishTrack = SubtitleTrack()
+        lines = SubtitleLines()
         // A track inside the file is drawn by mpv, in its own styling; anything else by the app.
         (playback as? MPVPlayback)?.selectSubtitle(inFile ? Int(language.dropFirst(PlayerEngine.inFile.count)) : nil)
         if inFile { return }
@@ -884,60 +920,112 @@ final class PlayerEngine {
                 guard !Task.isCancelled, let self, self.subtitleLanguage == language else { return }
                 guard let text else { return self.app.showToast(self.loc(.subFailed)) }
                 self.track = SubtitleTrack(vtt: text)
+                self.refreshLines(at: self.time)
             }
             return
         }
         if language == PlayerEngine.fileSubtitle {
             track = fileTrack ?? SubtitleTrack()
+            refreshLines(at: time)
             return
         }
-        guard language != "off", let url = current.subtitles[language] else { return }
-        if let cached = subtitleCache[url] {
-            track = cached
-            return
-        }
-        subtitleTask = Task { [weak self] in
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else {
-                if !Task.isCancelled, let self { self.app.showToast(self.loc(.subFailed)) }
-                return
+        guard language != "off" else { return }
+        let wanted = subtitleMode.dual ? ["fa", "en"] : [language]
+        var pending: [String: URL] = [:]
+        for key in wanted {
+            let url = current.subtitles[key]
+            if let ready = localTracks[key] ?? url.flatMap({ subtitleCache[$0] }) {
+                install(ready, for: key)
+            } else if let url {
+                pending[key] = url
             }
-            let parsed = await Task.detached { SubtitleTrack(vtt: SubtitleSite.text(data) ?? String(decoding: data, as: UTF8.self)) }.value
-            guard !Task.isCancelled, let self else { return }
-            self.subtitleCache[url] = parsed
-            if self.subtitleLanguage == language, self.current.subtitles[language] == url { self.track = parsed }
+        }
+        guard !pending.isEmpty else { return }
+        subtitleTask = Task { [weak self] in
+            await withTaskGroup(of: (String, SubtitleTrack?).self) { group in
+                for (key, url) in pending {
+                    group.addTask { (key, await PlayerEngine.readSubtitle(url)) }
+                }
+                for await (key, parsed) in group {
+                    guard !Task.isCancelled, let self, self.subtitleLanguage == language,
+                          let url = pending[key], self.current.subtitles[key] == url else { continue }
+                    guard let parsed else {
+                        self.app.showToast(self.loc(.subFailed))
+                        continue
+                    }
+                    self.subtitleCache[url] = parsed
+                    self.install(parsed, for: key)
+                }
+            }
         }
     }
 
-    func nudgeSubtitles(_ seconds: Double) {
-        subtitleOffset = seconds == 0 ? 0 : ((subtitleOffset + seconds) * 4).rounded() / 4
+    private func install(_ parsed: SubtitleTrack, for key: String) {
+        if key == "en" { englishTrack = parsed } else { track = parsed }
+        refreshLines(at: time)
+    }
+
+    nonisolated private static func readSubtitle(_ url: URL) async -> SubtitleTrack? {
+        let data: Data
+        do {
+            if url.isFileURL {
+                data = try Data(contentsOf: url)
+            } else {
+                let (bytes, response) = try await URLSession.shared.data(from: url)
+                if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { return nil }
+                data = bytes
+            }
+        } catch { return nil }
+        guard !Task.isCancelled else { return nil }
+        let parsed = SubtitleTrack(vtt: SubtitleSite.text(data) ?? String(decoding: data, as: UTF8.self))
+        return parsed.cues.isEmpty ? nil : parsed
+    }
+
+    func nudgeSubtitles(_ seconds: Double, for mode: SubtitleMode? = nil) {
+        timing.adjust(seconds, for: mode ?? subtitleMode)
+        refreshLines(at: time)
         keepSeriesChoices()
     }
 
     /// Asks for a subtitle file on this Mac and shows it in place of the stream's own.
-    func chooseSubtitleFile() {
+    func chooseSubtitleFile(for mode: SubtitleMode? = nil) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["srt", "vtt"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         let wasPlaying = playing
         if wasPlaying { toggle() }
-        if panel.runModal() == .OK, let url = panel.url { loadSubtitleFile(url) }
+        if panel.runModal() == .OK, let url = panel.url { loadSubtitleFile(url, for: mode) }
         if wasPlaying { toggle() }
     }
 
     /// SubRip or WebVTT. Persian files are often not UTF-8, so the Arabic Windows code page is tried next.
-    func loadSubtitleFile(_ url: URL) {
-        guard ["srt", "vtt"].contains(url.pathExtension.lowercased()), let data = try? Data(contentsOf: url) else { return }
-        guard let text = SubtitleSite.text(data) else {
-            app.showToast(loc(.subFailed))
-            return
+    func loadSubtitleFile(_ url: URL, for mode: SubtitleMode? = nil) {
+        guard url.isFileURL, ["srt", "vtt"].contains(url.pathExtension.lowercased()),
+              let data = try? Data(contentsOf: url), let text = SubtitleSite.text(data) else {
+            return app.showToast(loc(.subFailed))
         }
         let parsed = SubtitleTrack(vtt: text)
         guard !parsed.cues.isEmpty else {
             app.showToast(loc(.subFailed))
             return
         }
+        if let mode {
+            localTracks[mode.rawValue] = parsed
+            localNames[mode.rawValue] = url.lastPathComponent
+            let defaultOrder: SubtitleMode = app.settings.defaultSubtitle == SubtitleMode.englishFirst.rawValue ? .englishFirst : .both
+            let order = subtitleMode.dual ? subtitleMode : defaultOrder
+            selectSubtitle(subtitleLanguages.contains(.both) ? order.rawValue : mode.rawValue, remember: false)
+            return
+        }
         fileTrack = parsed
         subtitleFileName = url.deletingPathExtension().lastPathComponent
         selectSubtitle(PlayerEngine.fileSubtitle, remember: false)
+    }
+
+    func removeSubtitleFile(for mode: SubtitleMode) {
+        localNames[mode.rawValue] = nil
+        localTracks[mode.rawValue] = nil
+        let selection = subtitleLanguage == mode.rawValue && !subtitleLanguages.contains(mode) ? "off" : subtitleLanguage
+        selectSubtitle(selection, remember: false)
     }
 }

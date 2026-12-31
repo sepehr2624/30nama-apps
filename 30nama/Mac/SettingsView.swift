@@ -10,6 +10,10 @@ struct SettingsView: View {
     @State private var lookingForUpdate = false
     /// What the last look in Settings found, shown for a moment in the button's place.
     @State private var lookAnswer: Updater.Look?
+    @AppStorage("subtitle.fa.font") private var persianFont = SubtitleFont.vazirmatn
+    @AppStorage("subtitle.en.font") private var englishFont = SubtitleFont.vazirmatn
+    @AppStorage("subtitle.fa.size") private var persianSize = 0
+    @AppStorage("subtitle.en.size") private var englishSize = 0
 
 
     var body: some View {
@@ -314,17 +318,13 @@ struct SettingsView: View {
     private var subtitles: some View {
         group(loc(.subtitles)) {
             row(loc(.defaultSubs)) {
-                picker(["fa", "en", "off"], selection: app.settings.defaultSubtitle,
-                       name: { $0 == "fa" ? loc(.persian) : $0 == "en" ? loc(.english) : loc(.off) }) { value in
-                    app.update { $0.defaultSubtitle = value }
+                picker(SubtitleMode.allCases, selection: SubtitleMode(rawValue: app.settings.defaultSubtitle) ?? .persian,
+                       name: { loc($0.label) }) { value in
+                    app.update { $0.defaultSubtitle = value.rawValue }
                 }
             }
-            row(loc(.subSize)) {
-                picker(Settings.subtitleSizes, selection: app.settings.subtitleSize,
-                       name: { $0 < 42 ? loc(.small) : $0 >= 50 ? loc(.large) : loc(.medium) }) { value in
-                    app.update { $0.subtitleSize = value }
-                }
-            }
+            typography(.persian, font: $persianFont, size: $persianSize)
+            typography(.english, font: $englishFont, size: $englishSize)
             row(loc(.subColor)) {
                 picker(SubtitleColor.allCases, selection: app.settings.subtitleColor, name: { loc($0.label) }) { value in
                     app.update { $0.subtitleColor = value }
@@ -339,13 +339,23 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder private func typography(_ language: S, font: Binding<SubtitleFont>, size: Binding<Int>) -> some View {
+        row("\(loc(language)) · \(loc(.subtitleFont))") {
+            picker(SubtitleFont.allCases, selection: font.wrappedValue,
+                   name: { $0 == .system ? loc(.systemFont) : $0.rawValue }) { font.wrappedValue = $0 }
+        }
+        row("\(loc(language)) · \(loc(.subSize))") {
+            picker(Settings.subtitleSizes, selection: size.wrappedValue == 0 ? app.settings.subtitleSize : size.wrappedValue,
+                   name: { $0 < 42 ? loc(.small) : $0 >= 50 ? loc(.large) : loc(.medium) }) { size.wrappedValue = $0 }
+        }
+    }
+
     /// A live preview over a bright, busy picture, where the choice of background actually matters.
     private var sample: some View {
         let style = app.settings.subtitleBackground
         let plate = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        return Text(loc(.sample))
-            .font(.app(CGFloat(app.settings.subtitleSize) * 0.5, .semibold))
-            .foregroundStyle(Color(nsColor: app.settings.subtitleColor.color))
+        let lines = SubtitleLines(persian: Loc(lang: .fa)(.sample), english: Loc(lang: .en)(.sample))
+        return SubtitleText(lines: lines, englishFirst: app.settings.defaultSubtitle == SubtitleMode.englishFirst.rawValue, height: 540)
             .shadow(color: .black.opacity(style == .none ? 1 : 0), radius: 2, y: 1)
             .lineLimit(1)
             .minimumScaleFactor(0.5)

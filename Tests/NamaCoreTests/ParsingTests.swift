@@ -2,6 +2,47 @@ import XCTest
 @testable import NamaCore
 
 final class ParsingTests: XCTestCase {
+    func testTwoTracksTogether() {
+        let fa = SubtitleTrack(cues: [Cue(start: 1, end: 4, text: "سلام"), Cue(start: 6, end: 8, text: "خداحافظ")])
+        let en = SubtitleTrack(cues: [Cue(start: 2, end: 5, text: "Hello"), Cue(start: 6, end: 8, text: "Goodbye")])
+        func lines(_ time: Double) -> SubtitleLines { SubtitleTrack.together(fa, en, at: time) }
+        XCTAssertEqual(lines(1.5), SubtitleLines(persian: "سلام"))
+        XCTAssertEqual(lines(3), SubtitleLines(persian: "سلام", english: "Hello"))
+        XCTAssertEqual(lines(4), SubtitleLines(english: "Hello"))
+        XCTAssertTrue(lines(5.5).isEmpty)
+        XCTAssertEqual(lines(7), SubtitleLines(persian: "خداحافظ", english: "Goodbye"))
+        XCTAssertTrue(lines(8).isEmpty)
+        XCTAssertEqual(lines(2), lines(3))
+        XCTAssertEqual(SubtitleTrack.together(fa, SubtitleTrack(), at: 3), lines(1.5))
+    }
+
+    func testSubtitleTimingAndDirection() {
+        let fa = SubtitleTrack(vtt: "1\n00:00:01,000 --> 00:00:04,000\nسلام!\nخوبی؟")
+        let en = SubtitleTrack(vtt: "WEBVTT\n\n00:01.000 --> 00:04.000\nHello!")
+        var timing = SubtitleTiming(saved: ["subtitleOffset": 0.25])
+        XCTAssertEqual(timing.english, 0.25)
+        timing.adjust(0.1, for: .english)
+        let lines = SubtitleTrack.together(fa, en, at: 1.3, timing: timing)
+        XCTAssertEqual(lines.persian, "\u{2067}سلام!\u{2069}\n\u{2067}خوبی؟\u{2069}")
+        XCTAssertEqual(lines.english, "")
+        timing.adjust(0, for: .english)
+        XCTAssertEqual(timing.persian, 0.25)
+        XCTAssertEqual(SubtitleTrack.together(fa, en, at: 1.1, timing: timing), SubtitleLines(english: "Hello!"))
+        timing.adjust(-0.1, for: .both)
+        XCTAssertEqual(timing.persian, 0.15)
+        XCTAssertEqual(timing.english, -0.1)
+    }
+
+    func testSubtitleModeOnEpisodeChange() {
+        for mode in [SubtitleMode.both, .englishFirst] {
+            XCTAssertEqual(mode.available(persian: true, english: true), mode)
+            XCTAssertEqual(mode.available(persian: true, english: false), .persian)
+            XCTAssertEqual(mode.available(persian: false, english: true), .english)
+            XCTAssertEqual(mode.available(persian: false, english: false), .off)
+        }
+        XCTAssertEqual(SubtitleMode.off.available(persian: true, english: true), .off)
+    }
+
     func testSubtitleSiteListingAndChoice() {
         let listing = """
         <nav><ul>

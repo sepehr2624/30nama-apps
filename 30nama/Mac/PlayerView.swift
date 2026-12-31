@@ -226,8 +226,8 @@ struct PlayerView: View {
         case "t": engine.togglePinned()
         case "n": if engine.hasNext { engine.start(engine.index + 1) }
         case "e": episodes.toggle()
-        case "g": engine.nudgeSubtitles(-0.25)
-        case "h": engine.nudgeSubtitles(0.25)
+        case "g": engine.nudgeSubtitles(-0.1)
+        case "h": engine.nudgeSubtitles(0.1)
         case "[": engine.stepSpeed(-1)
         case "]": engine.stepSpeed(1)
         default: return false
@@ -235,7 +235,17 @@ struct PlayerView: View {
         return true
     }
 
-    /// The keys with a letter shortcut, by their code: the same key whatever the keyboard layout.
+    private func subtitleDelay(_ engine: PlayerEngine, language: SubtitleMode) -> some View {
+        let offset = language == .english ? engine.timing.english : engine.timing.persian
+        let dual = engine.subtitleMode.dual
+        let title = dual ? "\(loc(language.label)) · \(subtitleTiming(offset))" : subtitleTiming(offset)
+        return Section(title) {
+            Button(loc(.subtitleLater) + (dual ? "" : "  (H)")) { engine.nudgeSubtitles(0.1, for: language) }
+            Button(loc(.subtitleEarlier) + (dual ? "" : "  (G)")) { engine.nudgeSubtitles(-0.1, for: language) }
+            Button(loc(.reset)) { engine.nudgeSubtitles(0, for: language) }
+        }
+    }
+
     private func subtitleTiming(_ offset: Double) -> String {
         guard abs(offset) >= 0.01 else { return loc(.subtitleTiming) }
         let amount = loc.num(String(format: "%g", abs(offset)))
@@ -268,11 +278,8 @@ struct PlayerView: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         return VStack {
             Spacer(minLength: 0)
-            if !engine.cue.isEmpty {
-                Text(engine.cue)
-                    .font(.app(size, .semibold))
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Color(nsColor: app.settings.subtitleColor.color))
+            if !engine.lines.isEmpty {
+                SubtitleText(lines: engine.lines, englishFirst: engine.subtitleMode == .englishFirst, height: height)
                     .shadow(color: .black.opacity(style == .none ? 1 : 0), radius: 1.5)
                     .shadow(color: .black.opacity(style == .none ? 0.9 : 0), radius: 4, y: 1)
                     .padding(.horizontal, size * 0.5)
@@ -394,7 +401,7 @@ struct PlayerView: View {
             Picker(loc(.subtitles), selection: Binding(get: { engine.subtitleLanguage }, set: { engine.selectSubtitle($0, remember: true) })) {
                 Text(loc(.off)).tag("off")
                 ForEach(engine.subtitleLanguages, id: \.self) { language in
-                    Text(loc(language == "fa" ? .persian : .english)).tag(language)
+                    Text(loc(language.label)).tag(language.rawValue)
                 }
                 if engine.canTranslate {
                     Text("\(engine.translationTarget == .ar ? Lang.ar.name : loc(.persian)) (\(loc(.machineTranslation)))").tag(PlayerEngine.machine)
@@ -422,12 +429,20 @@ struct PlayerView: View {
                 .pickerStyle(.inline)
             }
             Button(loc(.subtitleFile)) { engine.chooseSubtitleFile() }
-            Divider()
-            // In words: a plus or minus sign lands on the wrong side in a Persian line.
-            Section(subtitleTiming(engine.subtitleOffset)) {
-                Button("\(loc(.subtitleLater))  (H)") { engine.nudgeSubtitles(0.25) }
-                Button("\(loc(.subtitleEarlier))  (G)") { engine.nudgeSubtitles(-0.25) }
-                Button(loc(.reset)) { engine.nudgeSubtitles(0) }
+            ForEach([SubtitleMode.persian, .english], id: \.self) { language in
+                Button("\(loc(language.label)) · \(loc(.subtitleFile))") { engine.chooseSubtitleFile(for: language) }
+                if let name = engine.localNames[language.rawValue] {
+                    Button("\(loc(.useStreamSubtitle)) · \(name)") { engine.removeSubtitleFile(for: language) }
+                }
+            }
+            if engine.subtitleLanguage != "off" {
+                Divider()
+                if engine.subtitleMode.dual {
+                    subtitleDelay(engine, language: .persian)
+                    subtitleDelay(engine, language: .english)
+                } else {
+                    subtitleDelay(engine, language: engine.subtitleMode)
+                }
             }
         }
         // A stream can go to a TV or speaker on the network; a file mpv plays cannot.

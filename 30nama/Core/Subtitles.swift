@@ -1,5 +1,52 @@
 import Foundation
 
+enum SubtitleMode: String, CaseIterable {
+    case persian = "fa", english = "en", both, englishFirst, off
+
+    var dual: Bool { self == .both || self == .englishFirst }
+
+    var label: S {
+        switch self {
+        case .persian: return .persian
+        case .english: return .english
+        case .both: return .persianAndEnglish
+        case .englishFirst: return .englishAndPersian
+        case .off: return .off
+        }
+    }
+
+    func available(persian: Bool, english: Bool) -> Self {
+        guard dual, !persian || !english else { return self }
+        if persian { return .persian }
+        if english { return .english }
+        return .off
+    }
+}
+
+struct SubtitleTiming: Equatable {
+    var persian: Double
+    var english: Double
+
+    init(saved: [String: Any] = [:]) {
+        persian = saved["subtitleOffset"] as? Double ?? 0
+        english = saved["englishOffset"] as? Double ?? persian
+    }
+
+    mutating func adjust(_ seconds: Double, for mode: SubtitleMode) {
+        func shifted(_ value: Double) -> Double {
+            seconds == 0 ? 0 : (value * 100 + seconds * 100).rounded() / 100
+        }
+        if mode != .english { persian = shifted(persian) }
+        if mode != .persian { english = shifted(english) }
+    }
+}
+
+struct SubtitleLines: Equatable {
+    var persian = ""
+    var english = ""
+    var isEmpty: Bool { persian.isEmpty && english.isEmpty }
+}
+
 struct Cue: Equatable {
     var start: Double
     var end: Double
@@ -9,6 +56,13 @@ struct Cue: Equatable {
 /// WebVTT (and SRT, which differs only in details this parser already tolerates) subtitle track.
 struct SubtitleTrack: Equatable {
     private(set) var cues: [Cue]
+
+    // Sample both tracks at the playhead so changing one delay never rebuilds the timeline.
+    static func together(_ persian: SubtitleTrack, _ english: SubtitleTrack,
+                         at time: Double, timing: SubtitleTiming = SubtitleTiming()) -> SubtitleLines {
+        SubtitleLines(persian: persian.text(at: time - timing.persian),
+                      english: english.text(at: time - timing.english))
+    }
 
     init(cues: [Cue] = []) {
         self.cues = cues.sorted { $0.start < $1.start }

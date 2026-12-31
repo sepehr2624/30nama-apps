@@ -22,6 +22,7 @@ enum S: String, CaseIterable {
     case subColor, subBackground, white, yellow, cyan, green, bgNone, bgHalf, bgSolid, bgBlurHalf, bgBlur
     case version, unofficial, apiHost
     case skipIntro, skipRecap, nextEpisode, previousEpisode, subtitles, english, persian
+    case persianAndEnglish, englishAndPersian, subtitleFont, systemFont, openLocalVideo, localVideoHint, useStreamSubtitle
     case audio, audioStereo, audioSurround, audioOriginal
     case speed, subtitleTiming, subtitleFile, pictureInPicture, alwaysOnTop, fullScreen, reset
     case effects, effectsAuto, effectsFull, effectsLight
@@ -172,6 +173,9 @@ struct Loc: Equatable {
         .apiHost: "Server",
         .skipIntro: "Skip Intro", .skipRecap: "Skip Recap", .nextEpisode: "Next Episode", .previousEpisode: "Previous Episode",
         .subtitles: "Subtitles", .english: "English", .persian: "Persian",
+        .persianAndEnglish: "Persian + English", .englishAndPersian: "English + Persian",
+        .localVideoHint: "Select one video. You can include one .fa and one .en subtitle file (.srt or .vtt).",
+        .subtitleFont: "Font", .systemFont: "System", .openLocalVideo: "Open local video…", .useStreamSubtitle: "Remove local subtitle",
         .audio: "Audio", .audioStereo: "Stereo", .audioSurround: "5.1", .audioOriginal: "Original",
         .speed: "Speed", .subtitleTiming: "Subtitle timing", .subtitleFile: "Subtitle file…",
         .pictureInPicture: "Picture in Picture", .alwaysOnTop: "Always on top", .fullScreen: "Full screen", .reset: "Reset",
@@ -279,6 +283,9 @@ struct Loc: Equatable {
         .apiHost: "سرور",
         .skipIntro: "رد کردن تیتراژ", .skipRecap: "رد کردن خلاصه", .nextEpisode: "قسمت بعد", .previousEpisode: "قسمت قبل",
         .subtitles: "زیرنویس", .english: "انگلیسی", .persian: "فارسی",
+        .persianAndEnglish: "فارسی + English", .englishAndPersian: "English + فارسی",
+        .localVideoHint: "یک ویدیو انتخاب کنید. می‌توانید همراه آن برای هر زبان یک زیرنویس با پسوندی مانند ‎.fa.srt یا ‎.en.vtt انتخاب کنید.",
+        .subtitleFont: "قلم", .systemFont: "سیستم", .openLocalVideo: "باز کردن ویدیوی محلی…", .useStreamSubtitle: "برداشتن زیرنویس محلی",
         .audio: "صدا", .audioStereo: "استریو", .audioSurround: "۵.۱", .audioOriginal: "اصلی",
         .speed: "سرعت پخش", .subtitleTiming: "زمان‌بندی زیرنویس", .subtitleFile: "فایل زیرنویس…",
         .pictureInPicture: "تصویر در تصویر", .alwaysOnTop: "همیشه روی سایر پنجره‌ها", .fullScreen: "تمام‌صفحه", .reset: "بازنشانی",
@@ -386,6 +393,9 @@ struct Loc: Equatable {
         .apiHost: "الخادم",
         .skipIntro: "تخطّي المقدمة", .skipRecap: "تخطّي الملخص", .nextEpisode: "الحلقة التالية", .previousEpisode: "الحلقة السابقة",
         .subtitles: "الترجمة", .english: "الإنجليزية", .persian: "الفارسية",
+        .persianAndEnglish: "الفارسية + English", .englishAndPersian: "English + الفارسية",
+        .localVideoHint: "اختر فيديو واحدًا. يمكنك إضافة ملف ترجمة لكل لغة مثل ‎.fa.srt أو ‎.en.vtt.",
+        .subtitleFont: "الخط", .systemFont: "النظام", .openLocalVideo: "فتح فيديو محلي…", .useStreamSubtitle: "إزالة الترجمة المحلية",
         .audio: "الصوت", .audioStereo: "ستيريو", .audioSurround: "5.1", .audioOriginal: "الأصلي",
         .speed: "سرعة التشغيل", .subtitleTiming: "توقيت الترجمة", .subtitleFile: "ملف ترجمة…",
         .pictureInPicture: "صورة داخل صورة", .alwaysOnTop: "دائمًا في المقدمة", .fullScreen: "ملء الشاشة", .reset: "إعادة الضبط",

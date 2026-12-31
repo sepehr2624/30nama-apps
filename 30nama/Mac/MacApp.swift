@@ -1,4 +1,6 @@
 import SwiftUI
+import CryptoKit
+import UniformTypeIdentifiers
 
 @main
 struct NamaMacApp: App {
@@ -63,8 +65,37 @@ struct NamaMacApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             // One window is the whole app; a second would only share its state confusingly.
-            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .newItem) {
+                Button(app.loc(.openLocalVideo)) { openVideo() }
+                    .keyboardShortcut("o")
+                    .disabled(app.playback != nil)
+            }
         }
+    }
+
+    private func openVideo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie] + ["mkv", "webm", "avi", "srt", "vtt"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowsMultipleSelection = true
+        panel.message = app.loc(.localVideoHint)
+        guard panel.runModal() == .OK else { return }
+        let captions = panel.urls.filter { ["srt", "vtt"].contains($0.pathExtension.lowercased()) }
+        let videos = panel.urls.filter { !captions.contains($0) }
+        guard videos.count == 1, let url = videos.first, url.isFileURL else { return app.showToast(panel.message) }
+        var subtitles: [String: URL] = [:]
+        for file in captions {
+            let language = file.deletingPathExtension().pathExtension.lowercased()
+            guard ["fa", "en"].contains(language), subtitles[language] == nil else { return app.showToast(panel.message) }
+            subtitles[language] = file
+        }
+        // Use the downloaded-file path through the player without adding a download or storing the path.
+        let digest = SHA256.hash(data: Data(url.path.utf8))
+        // Six bytes fit in the exact integer range accepted by the catalogue JSON model.
+        let id = digest.prefix(6).reduce(0) { $0 * 256 + Int($1) }
+        let item = DownloadItem(id: "video-\(id)", title: url.deletingPathExtension().lastPathComponent,
+                                detail: "", fileName: url.lastPathComponent, address: url, state: .done,
+                                path: url.path, postID: -id)
+        downloads.play(item, subtitles: subtitles)
     }
 }
 

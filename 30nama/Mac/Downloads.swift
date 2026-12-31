@@ -325,14 +325,15 @@ final class Downloads {
     /// Plays a finished file in the app's own player, with the other downloaded episodes of the
     /// same series queued after it. The player picks the decoder: the system's for what it reads,
     /// mpv for the rest (Matroska, which is most of what 30nama offers).
-    func play(_ item: DownloadItem) {
+    func play(_ item: DownloadItem, subtitles: [String: URL] = [:]) {
         guard let app, let path = item.path, FileManager.default.fileExists(atPath: path) else { return }
         do {
             let queue = item.shelf == .movies ? [item] : items
                 .filter { $0.group == item.group && $0.state == .done && $0.path != nil }
                 .sorted { ($0.season ?? 0, Episode.number($0.episode) ?? 0) < ($1.season ?? 0, Episode.number($1.episode) ?? 0) }
-            let entries = queue.compactMap(streamItem)
+            var entries = queue.compactMap(streamItem)
             guard let post = item.post, let index = queue.firstIndex(where: { $0.id == item.id }), entries.count == queue.count else { return }
+            if !subtitles.isEmpty { entries[index].subtitles = subtitles }
             let left = UserDefaults.standard.double(forKey: "position.local:" + item.id)
             let resume = left > 5 ? ContinueWatching(JSON(["file_id": "local:" + item.id, "time": left] as [String: Any])) : nil
             app.play(PlaybackRequest(post: post, items: entries, index: index, resume: resume))
