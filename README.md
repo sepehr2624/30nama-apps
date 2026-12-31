@@ -2,7 +2,10 @@
 
 ## نسخهٔ مستقل مک — CinemaMac
 
-**[دانلود فایل نصب CinemaMac برای مک](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-Universal.dmg)**
+| نوع مک | دریافت فایل نصب | حجم |
+| ---: | ---: | ---: |
+| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-AppleSilicon.dmg)** | ۲۰٫۷ مگابایت |
+| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.7-build16/CinemaMac-2.0.7-build16-Intel.dmg)** | ۲۱٫۸ مگابایت |
 
 نسخهٔ <span dir="ltr">2.0.7</span> برای هر دو معماری Apple Silicon و Intel عرضه شده و به <span dir="ltr">macOS 14</span> یا بالاتر نیاز دارد. این نسخه امضای محلی دارد و اپل آن را تأیید نکرده است. ممکن است macOS اجرای برنامه را مسدود کند.
 
