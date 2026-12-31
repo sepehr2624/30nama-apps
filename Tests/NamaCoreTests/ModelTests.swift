@@ -235,6 +235,23 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(Episode.label(stream.items[2].episodeRaw, fallback: 3), "11–12")
     }
 
+    func testAlternateAudioVersionsStayWithinTitle() throws {
+        let items = StreamResult(try fixture("stream_series")["result"]).items
+        var version = items[0]
+        version.fileID = "dub"
+        XCTAssertTrue(items[0].sameStory(as: version, isSeries: true))
+        XCTAssertFalse(items[1].sameStory(as: version, isSeries: true))
+        version.season += 1
+        XCTAssertFalse(items[0].sameStory(as: version, isSeries: true))
+        version.episodeRaw = nil
+        XCTAssertFalse(version.sameStory(as: version, isSeries: true))
+        XCTAssertTrue(items[0].sameStory(as: version, isSeries: false))
+        version.postID = "another"
+        var movie = items[0]
+        movie.postID = "movie"
+        XCTAssertFalse(movie.sameStory(as: version, isSeries: false))
+    }
+
     func testStreamAsServedToASubscriber() throws {
         let stream = StreamResult(try fixture("stream_subscriber")["result"])
         XCTAssertEqual(stream.items.map(\.episodeNumber), [1, 2, 3, 4, 5, 6])

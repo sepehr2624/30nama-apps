@@ -7,7 +7,7 @@ struct HomeView: View {
     @Environment(\.loc) private var loc
     @Environment(\.calm) private var calm
     @Environment(\.lively) private var lively
-    @Environment(\.controlActiveState) private var windowState
+    @State private var visible = true
 
     @State private var feed: HomeFeed?
     /// Nil while the row is on its way.
@@ -32,8 +32,6 @@ struct HomeView: View {
     @State private var failed = false
     @State private var saidOffline = false
     @State private var hero = 0
-    /// The pointer is on the billboard: someone is reading it, so it should not move on.
-    @State private var paused = false
     /// The billboard is on screen, not scrolled away above the shelves.
     @State private var inSight = true
     /// The pointer is somewhere over the billboard: its arrows show.
@@ -71,6 +69,11 @@ struct HomeView: View {
                     ProgressView().controlSize(.large)
                 }
             }
+        }
+        // Stay in sync even when a visible window loses keyboard focus.
+        .onAppear { visible = NSApp.occlusionState.contains(.visible) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeOcclusionStateNotification)) { _ in
+            visible = NSApp.occlusionState.contains(.visible)
         }
         // Without a connection the saved page stays; it says so once, and asks again by itself every
         // half minute while home is open, the error page too (from the Android and Windows apps).
@@ -141,7 +144,6 @@ struct HomeView: View {
                 .frame(maxWidth: 760, alignment: .leading)
                 .id(post.id)
                 .transition(.opacity.combined(with: .offset(y: 10)))
-                .onHover { paused = $0 }
             }
             Pager(count: feed.heroes.count, hero: $hero, resting: resting, light: light)
         }
@@ -180,11 +182,8 @@ struct HomeView: View {
         }
     }
 
-    /// The billboard has no audience: something covers it, the window is not the one in use, or
-    /// the user is reading it. It costs nothing while it rests.
     private var resting: Bool {
-        calm || paused || !inSight || !nav.opened.isEmpty || app.playback != nil || windowState != .key
-            || !ResourceMonitor.shared.policy.allowsMotion
+        calm || !inSight || !nav.opened.isEmpty || app.playback != nil || !visible
     }
 
     /// The section a row of the home feed stands for, when it is a whole one.
@@ -333,7 +332,7 @@ private struct Pager: View {
     @State private var turn = 0.0
 
     /// How long each featured title is shown.
-    private static let turnLength = 12.0
+    private static let turnLength = 7.0
 
     var body: some View {
         HStack(spacing: 6) {
@@ -360,26 +359,31 @@ private struct Pager: View {
                 .accessibilityAddTraits(index == hero ? .isSelected : [])
             }
         }
-        .task(id: "\(hero)|\(resting)") { await rotate() }
+        .task(id: "\(hero)|\(count)|\(resting)|\(lively)") { await rotate() }
         // Moved on from outside (the billboard's arrows): its turn starts afresh.
         .onChange(of: hero) { turn = 0 }
     }
 
-    /// Runs the featured title's turn and moves the billboard on when it is over. The turn is
-    /// counted in steps, so it can stop where it is when the billboard rests and go on from
-    /// there. A Mac that takes motion in its stride gets steps fine enough to read as a smooth
-    /// fill; any other gets one a second, so the window is not redrawn all the time for a bar.
+    /// Measure elapsed time, so a delayed redraw never lengthens a turn.
     private func rotate() async {
         guard !resting, count > 1 else { return }
         let step = lively ? 0.1 : 1.0
+        var last = ProcessInfo.processInfo.systemUptime
         while turn < 1 {
-            try? await Task.sleep(for: .seconds(step))
+            let remaining = (1 - turn) * Self.turnLength
+            do { try await Task.sleep(for: .seconds(min(step, remaining))) }
+            catch { return }
             guard !Task.isCancelled else { return }
-            withAnimation(.linear(duration: lively ? step : 0.3)) { turn = min(1, turn + step / Pager.turnLength) }
+            let now = ProcessInfo.processInfo.systemUptime
+            let next = turn + (now - last) / Self.turnLength
+            last = now
+            if next >= 1 { break }
+            withAnimation(lively ? .linear(duration: step) : nil) { turn = next }
         }
-        withAnimation(.easeInOut(duration: 0.55)) {
+        guard !Task.isCancelled else { return }
+        turn = 0
+        withAnimation(lively ? .easeInOut(duration: 0.45) : nil) {
             hero = (hero + 1) % count
-            turn = 0
         }
     }
 }

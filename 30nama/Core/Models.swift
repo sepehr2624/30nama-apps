@@ -461,6 +461,12 @@ struct StreamItem: Identifiable, Hashable {
         if qualities.isEmpty && fileID.isEmpty { return nil }
     }
 
+    /// Different files for one title are alternatives, not consecutive episodes.
+    func sameStory(as other: StreamItem, isSeries: Bool) -> Bool {
+        if let postID, let otherID = other.postID, postID != otherID { return false }
+        return !isSeries || (season == other.season && episodeRaw != nil && episodeRaw == other.episodeRaw)
+    }
+
     /// Times arrive as seconds or as "HH:MM:SS".
     static func seconds(_ v: JSON) -> Double? {
         if case .string(let s) = v, s.contains(":") {

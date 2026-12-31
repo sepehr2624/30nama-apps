@@ -3,6 +3,13 @@ import AVKit
 import Libmpv
 import CoreImage
 
+struct PlaybackTrack: Identifiable, Hashable {
+    let id: Int
+    let subtitle: Bool
+    let name: String
+    var selected = false
+}
+
 /// What decodes a file, draws its picture and plays its sound. The player above it (the queue of
 /// episodes, subtitles, the skip offers, the controls) is the same whichever of these is at work.
 ///
@@ -15,6 +22,8 @@ protocol Playback: AnyObject {
     var onTick: ((Double) -> Void)? { get set }
     var onEnd: (() -> Void)? { get set }
     var onFail: (() -> Void)? { get set }
+    var onTracks: (([PlaybackTrack]) -> Void)? { get set }
+    func selectAudio(_ id: Int)
     /// The stream's own server turned the request down (403 or 406), as 30nama's do on some VPN
     /// exits: then it is the connection, not the file, and the user is told so.
     var refused: Bool { get }
@@ -45,10 +54,14 @@ final class SystemPlayback: Playback {
     var onTick: ((Double) -> Void)?
     var onEnd: (() -> Void)?
     var onFail: (() -> Void)?
+    var onTracks: (([PlaybackTrack]) -> Void)?
     private(set) var refused = false
     /// Called when a file is open and has no sound this Mac can play.
     var onSilent: (() -> Void)?
 
+    private var audioGroup: AVMediaSelectionGroup?
+    private var audioOptions: [AVMediaSelectionOption] = []
+    private var audioTracks: [AVPlayerItemTrack] = []
     let player = AVPlayer()
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -92,6 +105,10 @@ final class SystemPlayback: Playback {
     }
 
     func load(_ url: URL, at position: Double?) {
+        audioGroup = nil
+        audioOptions = []
+        audioTracks = []
+        refused = false
         let item = AVPlayerItem(url: url)
         // Settings' "buffer ahead"; left alone, the system picks.
         let ahead = UserDefaults.standard.integer(forKey: "bufferAhead")
@@ -106,6 +123,7 @@ final class SystemPlayback: Playback {
         self.output = output
         statusObservation = item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in
+                guard self?.player.currentItem === item else { return }
                 if item.status == .failed {
                     let status = item.errorLog()?.events.last?.errorStatusCode ?? 0
                     let said = (item.error as NSError?).map { "\($0) \($0.userInfo[NSUnderlyingErrorKey] ?? "")" } ?? ""
@@ -125,16 +143,43 @@ final class SystemPlayback: Playback {
         }
     }
 
-    /// A playlist can default to a track this Mac cannot decode, and then stays silent. Pick a
-    /// playable one; if there is none, say so.
+    /// HLS renditions and QuickTime alternate groups use media selection. Some
+    /// multi-track files instead expose individual enabled AVPlayerItemTracks.
     private func preferPlayableAudio(on item: AVPlayerItem) async {
-        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
-              !group.options.isEmpty, player.currentItem === item else { return }
-        if item.currentMediaSelection.selectedMediaOption(in: group)?.isPlayable == true { return }
-        if let option = group.options.first(where: \.isPlayable) {
-            item.select(option, in: group)
+        let group = try? await item.asset.loadMediaSelectionGroup(for: .audible)
+        guard player.currentItem === item else { return }
+        if let group, !group.options.isEmpty {
+            let options = group.options.filter(\.isPlayable)
+            guard let first = options.first else { onSilent?(); return }
+            audioGroup = group
+            audioOptions = options
+            let current = item.currentMediaSelection.selectedMediaOption(in: group)
+            let chosen = options.firstIndex { $0 == current }
+            if chosen == nil { item.select(first, in: group) }
+            onTracks?(options.enumerated().map { index, option in
+                PlaybackTrack(id: index, subtitle: false, name: option.displayName, selected: index == (chosen ?? 0))
+            })
         } else {
-            onSilent?()
+            let tracks = item.tracks.filter { $0.assetTrack?.mediaType == .audio }
+            // Without an alternate group AVPlayer can mix every language at once.
+            audioTracks = tracks
+            if tracks.count > 1 { selectAudio(tracks.firstIndex(where: \.isEnabled) ?? 0) }
+            var choices: [PlaybackTrack] = []
+            for (index, track) in tracks.enumerated() {
+                let language = try? await track.assetTrack?.load(.languageCode)
+                let name = language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? language
+                choices.append(PlaybackTrack(id: index, subtitle: false, name: name ?? "\(index + 1)", selected: track.isEnabled))
+            }
+            guard player.currentItem === item else { return }
+            onTracks?(choices)
+        }
+    }
+
+    func selectAudio(_ id: Int) {
+        if let group = audioGroup, audioOptions.indices.contains(id) {
+            player.currentItem?.select(audioOptions[id], in: group)
+        } else if audioTracks.indices.contains(id) {
+            for (index, track) in audioTracks.enumerated() { track.isEnabled = index == id }
         }
     }
 
@@ -383,17 +428,8 @@ final class MPVPlayback: Playback {
     var onTick: ((Double) -> Void)?
     var onEnd: (() -> Void)?
     var onFail: (() -> Void)?
+    var onTracks: (([PlaybackTrack]) -> Void)?
     let refused = false
-
-    /// A sound or subtitle track inside the file.
-    struct Track: Identifiable, Hashable {
-        let id: Int
-        let subtitle: Bool
-        let name: String
-    }
-
-    /// Called when a file has opened, with the tracks it carries.
-    var onTracks: (([Track]) -> Void)?
 
     let layer = MetalLayer()
     private var mpv: OpaquePointer?
@@ -541,7 +577,7 @@ final class MPVPlayback: Playback {
     }
 
     /// The sound and subtitle tracks of the open file, named for a menu.
-    private nonisolated static func tracks(of handle: OpaquePointer) -> [Track] {
+    private nonisolated static func tracks(of handle: OpaquePointer) -> [PlaybackTrack] {
         func text(_ name: String) -> String? {
             guard let raw = mpv_get_property_string(handle, name) else { return nil }
             defer { mpv_free(raw) }
@@ -555,7 +591,9 @@ final class MPVPlayback: Playback {
             guard let kind = text(base + "type"), kind == "audio" || kind == "sub", let id = text(base + "id").flatMap(Int.init) else { return nil }
             let language = text(base + "lang").map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 }
             let parts = [language, text(base + "title"), text(base + "codec")?.uppercased()].compactMap { $0 }
-            return Track(id: id, subtitle: kind == "sub", name: parts.isEmpty ? "\(id)" : parts.joined(separator: " · "))
+            return PlaybackTrack(id: id, subtitle: kind == "sub",
+                                 name: parts.isEmpty ? "\(id)" : parts.joined(separator: " · "),
+                                 selected: text(base + "selected") == "yes")
         }
     }
 

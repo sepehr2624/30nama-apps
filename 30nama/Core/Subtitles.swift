@@ -1,5 +1,18 @@
 import Foundation
 
+/// Mac subtitle sizes at the reference picture height. Older builds stored points.
+enum SubtitleScale {
+    static func percent(points: Int, fallback: Int) -> Int {
+        let size = min(54, max(1, points > 0 ? points : fallback))
+        return Int((Double(size - 1) * 100 / 53).rounded())
+    }
+
+    static func size(percent: Int, height: Double) -> Double {
+        let points = 1 + Double(min(100, max(0, percent))) * 0.53
+        return max(1, points * height / 1080)
+    }
+}
+
 enum SubtitleMode: String, CaseIterable {
     case persian = "fa", english = "en", both, englishFirst, off
 

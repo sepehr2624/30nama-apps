@@ -1,5 +1,4 @@
 import SwiftUI
-import AVKit
 
 /// The picture, filling the window, with the app's own controls over it.
 ///
@@ -22,6 +21,8 @@ struct PlayerView: View {
     @AppStorage("ambientLight") private var ambientLight = true
     @State private var controls = true
     @State private var episodes = false
+    @State private var appearance = false
+    private var subtitleStyle = SubtitlePreferences()
     /// The list of keyboard shortcuts is open.
     @State private var keys = false
     @State private var hideTask: Task<Void, Never>?
@@ -124,7 +125,7 @@ struct PlayerView: View {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 // Only the player's own window: an open panel (a subtitle file being chosen) or the
                 // Settings window keeps its Return, arrows and letters.
-                guard NSApp.modalWindow == nil, event.window == nil || event.window === engine.hostWindow || engine.hostWindow == nil else { return event }
+                guard !appearance, NSApp.modalWindow == nil, event.window == nil || event.window === engine.hostWindow || engine.hostWindow == nil else { return event }
                 // The side arrows here too: SwiftUI hands on only some of a quick run of presses,
                 // and a run is what is added up into one jump.
                 if !episodes, !keys, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
@@ -186,7 +187,7 @@ struct PlayerView: View {
         #endif
         hideTask = Task {
             try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, engine?.playing == true, !episodes, !keys else { return }
+            guard !Task.isCancelled, engine?.playing == true, !episodes, !keys, !appearance else { return }
             controls = false
             NSCursor.setHiddenUntilMouseMoves(true)
         }
@@ -194,7 +195,9 @@ struct PlayerView: View {
 
     /// Esc leaves full screen first, and the player only after that.
     private func leave() {
-        if keys {
+        if appearance {
+            appearance = false
+        } else if keys {
             keys = false
         } else if episodes {
             episodes = false
@@ -206,7 +209,7 @@ struct PlayerView: View {
     }
 
     private func handle(_ press: KeyPress) -> KeyPress.Result {
-        guard let engine else { return .ignored }
+        guard !appearance, let engine else { return .ignored }
         wake()
         switch press.key {
         case .space: engine.toggle()
@@ -231,7 +234,7 @@ struct PlayerView: View {
         case "m": engine.toggleMute()
         case "p": engine.togglePictureInPicture()
         case "t": engine.togglePinned()
-        case "n": if engine.hasNext { engine.start(engine.index + 1) }
+        case "n": engine.nextEpisode()
         case "e": episodes.toggle()
         case "g": engine.nudgeSubtitles(-0.1)
         case "h": engine.nudgeSubtitles(0.1)
@@ -280,7 +283,8 @@ struct PlayerView: View {
 
     private func subtitle(_ engine: PlayerEngine, height: CGFloat) -> some View {
         // Sizes are set for a 1080-line picture; the text keeps its share of whatever the window is.
-        let size = max(15, CGFloat(app.settings.subtitleSize) * height / 1080)
+        let size = max(engine.lines.persian.isEmpty ? 0 : subtitleStyle.size(.persian, height: height),
+                       engine.lines.english.isEmpty ? 0 : subtitleStyle.size(.english, height: height))
         let style = app.settings.subtitleBackground
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         return VStack {
@@ -364,7 +368,7 @@ struct PlayerView: View {
                 RoundButton(symbol: "gobackward.10", help: loc(.back10)) { engine.skip(-10) }
                 RoundButton(symbol: "goforward.10", help: loc(.forward10)) { engine.skip(10) }
                 if engine.hasNext {
-                    RoundButton(symbol: "forward.end.fill", help: loc(.nextEpisode)) { engine.start(engine.index + 1) }
+                    RoundButton(symbol: "forward.end.fill", help: loc(.nextEpisode)) { engine.nextEpisode() }
                 }
                 RoundButton(symbol: engine.muted || engine.volume == 0 ? "speaker.slash.fill" : engine.volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill", help: loc(.sound)) { engine.toggleMute() }
                 Level(value: Double(engine.muted ? 0 : engine.volume)) { engine.setVolume(Float($0)) }
@@ -381,7 +385,7 @@ struct PlayerView: View {
                 }
                 Spacer(minLength: 0)
                 menus(engine)
-                if engine.items.count > 1 {
+                if engine.post.isSeries, engine.items.count > 1 {
                     RoundButton(symbol: "list.bullet", help: loc(.episodes), lit: episodes) { episodes.toggle() }
                 }
             }
@@ -405,6 +409,8 @@ struct PlayerView: View {
             .pickerStyle(.inline)
         }
         MenuButton(symbol: engine.subtitleLanguage == "off" ? "captions.bubble" : "captions.bubble.fill", help: loc(.subtitles)) {
+            Button(loc(.subtitleAppearance) + "…") { appearance = true }
+            Divider()
             Picker(loc(.subtitles), selection: Binding(get: { engine.subtitleLanguage }, set: { engine.selectSubtitle($0, remember: true) })) {
                 Text(loc(.off)).tag("off")
                 ForEach(engine.subtitleLanguages, id: \.self) { language in
@@ -452,10 +458,25 @@ struct PlayerView: View {
                 }
             }
         }
-        // A stream can go to a TV or speaker on the network; a file mpv plays cannot.
-        if let system = engine.playback as? SystemPlayback {
-            AirPlayButton(player: system.player, help: loc(.airPlay))
+        .popover(isPresented: $appearance, arrowEdge: .bottom) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(loc(.subtitleAppearance)).font(.app(17, .semibold))
+                    Spacer()
+                    Button { appearance = false } label: {
+                        Image(systemName: "xmark.circle.fill").font(.title3)
+                    }.buttonStyle(.plain).accessibilityLabel(loc(.close))
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                SubtitleAppearance(englishFirst: engine.subtitleMode == .englishFirst)
+            }
+            .frame(width: 360)
+            .environment(\.layoutDirection, direction)
+            .preferredColorScheme(.dark)
         }
+        .onChange(of: appearance) { wake() }
+        audioMenu(engine)
         // The rest, wanted now and then, behind one button. It shows the moon while a sleep
         // timer is running, so a timer is not forgotten behind it.
         MenuButton(symbol: engine.sleep == .off ? "gearshape" : "moon.zzz.fill", help: loc(.settings)) {
@@ -469,24 +490,7 @@ struct PlayerView: View {
                     .pickerStyle(.inline)
                 }
             }
-            let sounds = engine.tracks.filter { !$0.subtitle }
-            if sounds.count > 1 {
-                SwiftUI.Menu(loc(.audio)) {
-                    Picker(loc(.audio), selection: Binding(get: { engine.audioTrack ?? sounds[0].id }, set: { engine.selectAudioTrack($0) })) {
-                        ForEach(sounds) { track in Text(track.name).tag(track.id) }
-                    }
-                    .pickerStyle(.inline)
-                }
-            } else if let quality = engine.quality, quality.mixes.count > 1 {
-                SwiftUI.Menu(loc(.audio)) {
-                    Picker(loc(.audio), selection: Binding(get: { engine.mix }, set: { engine.selectMix($0) })) {
-                        ForEach(quality.mixes, id: \.self) { mix in
-                            Text(loc(mix == .stereo ? .audioStereo : mix == .surround ? .audioSurround : .audioOriginal)).tag(mix)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-            }
+            Button(loc(.subtitleAppearance) + "…") { appearance = true }
             SwiftUI.Menu(loc(.sleepTimer)) {
                 Picker(loc(.sleepTimer), selection: Binding(get: { engine.sleep }, set: { engine.setSleep($0) })) {
                     ForEach(PlayerEngine.SleepTimer.choices, id: \.self) { choice in
@@ -499,6 +503,52 @@ struct PlayerView: View {
             Button("\(loc(.shortcuts))  (?)") { keys = true }
         }
     }
+
+    private func audioMenu(_ engine: PlayerEngine) -> some View {
+        let sounds = engine.tracks.filter { !$0.subtitle }
+        let versions = engine.versions
+        return MenuButton(symbol: "waveform", help: loc(.audioLanguage)) {
+            Section(loc(.audioLanguage)) {
+                if sounds.isEmpty { Text(loc(.singleAudio)) }
+                ForEach(sounds) { track in
+                    Button { engine.selectAudioTrack(track.id) } label: {
+                        let repeated = sounds.contains { $0.id != track.id && $0.name == track.name }
+                        let title = repeated ? "\(track.name) · \(loc.num(track.id + 1))" : track.name
+                        if engine.audioTrack == track.id {
+                            Label(title, systemImage: "checkmark")
+                        } else {
+                            Text(title)
+                        }
+                    }
+                }
+                if sounds.count < 2, let auto = engine.current.qualities.first(where: \.isAuto),
+                   auto.url != engine.quality?.url(for: engine.mix) {
+                    Button(loc(.audioAuto)) { engine.tryOriginalAudio(auto) }
+                }
+            }
+            if versions.count > 1 {
+                Section(loc(.audioVersion)) {
+                    Picker(loc(.audioVersion), selection: Binding(get: { engine.index }, set: { index in
+                        engine.selectVersion(index)
+                    })) {
+                        ForEach(versions, id: \.self) { index in
+                            Text("\(loc.num(index + 1)) · \(engine.items[index].title(loc.lang) ?? engine.post.title(loc.lang))").tag(index)
+                        }
+                    }.pickerStyle(.inline)
+                }
+            }
+            if let quality = engine.quality, quality.mixes.count > 1 {
+                Section(loc(.audioFormat)) {
+                    Picker(loc(.audioFormat), selection: Binding(get: { engine.mix }, set: { engine.selectMix($0) })) {
+                        ForEach(quality.mixes, id: \.self) { mix in
+                            Text(loc(mix == .stereo ? .audioStereo : mix == .surround ? .audioSurround : .audioOriginal)).tag(mix)
+                        }
+                    }.pickerStyle(.inline)
+                }
+            }
+        }
+    }
+
 }
 
 // MARK: - Controls
@@ -1115,41 +1165,6 @@ private struct EpisodeRow: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.14), value: hovering)
         .accessibilityAddTraits(playing ? .isSelected : [])
-    }
-}
-
-private struct AirPlayButton: View {
-    let player: AVPlayer
-    let help: String
-
-    @State private var hovering = false
-
-    var body: some View {
-        RoutePicker(player: player)
-            .frame(width: 38, height: 38)
-            .background(Circle().fill(Color.white.opacity(hovering ? 0.22 : 0)))
-            .onHover { hovering = $0 }
-            .modifier(HoverHint(text: help, hovering: hovering, below: false))
-            .accessibilityLabel(help)
-    }
-}
-
-/// The system's AirPlay button, drawn to sit among the player's own round ones.
-private struct RoutePicker: NSViewRepresentable {
-    let player: AVPlayer
-
-    func makeNSView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.player = player
-        view.isRoutePickerButtonBordered = false
-        view.setRoutePickerButtonColor(.white, for: .normal)
-        view.setRoutePickerButtonColor(.white, for: .normalHighlighted)
-        view.setRoutePickerButtonColor(NSColor(Theme.accent), for: .active)
-        return view
-    }
-
-    func updateNSView(_ view: AVRoutePickerView, context: Context) {
-        if view.player !== player { view.player = player }
     }
 }
 

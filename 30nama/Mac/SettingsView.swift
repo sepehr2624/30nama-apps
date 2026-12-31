@@ -10,12 +10,6 @@ struct SettingsView: View {
     @State private var lookingForUpdate = false
     /// What the last look in Settings found, shown for a moment in the button's place.
     @State private var lookAnswer: Updater.Look?
-    @AppStorage("subtitle.fa.font") private var persianFont = SubtitleFont.vazirmatn
-    @AppStorage("subtitle.en.font") private var englishFont = SubtitleFont.vazirmatn
-    @AppStorage("subtitle.fa.size") private var persianSize = 0
-    @AppStorage("subtitle.en.size") private var englishSize = 0
-
-
     var body: some View {
         ZStack {
             AmbientBackground()
@@ -330,60 +324,8 @@ struct SettingsView: View {
                     app.update { $0.defaultSubtitle = value.rawValue }
                 }
             }
-            typography(.persian, font: $persianFont, size: $persianSize)
-            typography(.english, font: $englishFont, size: $englishSize)
-            row(loc(.subColor)) {
-                picker(SubtitleColor.allCases, selection: app.settings.subtitleColor, name: { loc($0.label) }) { value in
-                    app.update { $0.subtitleColor = value }
-                }
-            }
-            row(loc(.subBackground)) {
-                picker(SubtitleBackground.allCases, selection: app.settings.subtitleBackground, name: { loc($0.label) }) { value in
-                    app.update { $0.subtitleBackground = value }
-                }
-            }
-            sample
+            SubtitleAppearance(englishFirst: app.settings.defaultSubtitle == SubtitleMode.englishFirst.rawValue)
         }
-    }
-
-    @ViewBuilder private func typography(_ language: S, font: Binding<SubtitleFont>, size: Binding<Int>) -> some View {
-        row("\(loc(language)) · \(loc(.subtitleFont))") {
-            picker(SubtitleFont.allCases, selection: font.wrappedValue,
-                   name: { $0 == .system ? loc(.systemFont) : $0.rawValue }) { font.wrappedValue = $0 }
-        }
-        row("\(loc(language)) · \(loc(.subSize))") {
-            picker(Settings.subtitleSizes, selection: size.wrappedValue == 0 ? app.settings.subtitleSize : size.wrappedValue,
-                   name: { $0 < 42 ? loc(.small) : $0 >= 50 ? loc(.large) : loc(.medium) }) { size.wrappedValue = $0 }
-        }
-    }
-
-    /// A live preview over a bright, busy picture, where the choice of background actually matters.
-    private var sample: some View {
-        let style = app.settings.subtitleBackground
-        let plate = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let lines = SubtitleLines(persian: Loc(lang: .fa)(.sample), english: Loc(lang: .en)(.sample))
-        return SubtitleText(lines: lines, englishFirst: app.settings.defaultSubtitle == SubtitleMode.englishFirst.rawValue, height: 540)
-            .shadow(color: .black.opacity(style == .none ? 1 : 0), radius: 2, y: 1)
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 5)
-            .background {
-                if style.blurStrength > 0 {
-                    plate.fill(style.blurStrength < 1 ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.regularMaterial))
-                } else {
-                    plate.fill(Color.black.opacity(style.plateOpacity))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 96)
-            .background {
-                LinearGradient(colors: [Color(hex: 0xF2A65A), Color(hex: 0xD9567B), Color(hex: 0x5B6CFF), Color(hex: 0x3FC1C9)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
     }
 
     /// Saves the ratings as a CSV wherever the user says. Letterboxd's importer reads the file as it is.

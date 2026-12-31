@@ -2,6 +2,20 @@ import XCTest
 @testable import NamaCore
 
 final class LocalMediaTests: XCTestCase {
+    func testContinuousSubtitleScaleAndLegacySizes() {
+        XCTAssertEqual(SubtitleScale.size(percent: 0, height: 1080), 1)
+        XCTAssertEqual(SubtitleScale.size(percent: 100, height: 1080), 54)
+        XCTAssertEqual(SubtitleScale.size(percent: 0, height: 540), 1)
+        for point in [38, 46, 54] {
+            let percent = SubtitleScale.percent(points: point, fallback: 46)
+            XCTAssertEqual(SubtitleScale.size(percent: percent, height: 1080), Double(point), accuracy: 0.27)
+        }
+        XCTAssertEqual(SubtitleScale.percent(points: 0, fallback: 46), SubtitleScale.percent(points: 46, fallback: 38))
+        for n in 1...100 {
+            XCTAssertGreaterThan(SubtitleScale.size(percent: n, height: 1080), SubtitleScale.size(percent: n - 1, height: 1080))
+        }
+    }
+
     private func workspace() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

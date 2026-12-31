@@ -79,8 +79,7 @@ final class PlayerEngine {
         case off, endOfEpisode, minutes(Int)
         static let choices: [SleepTimer] = [.off, .endOfEpisode, .minutes(15), .minutes(30), .minutes(45), .minutes(60)]
     }
-    /// The sound and subtitle tracks inside the file, when mpv is playing it. A stream has none to choose from here.
-    private(set) var tracks: [MPVPlayback.Track] = []
+    private(set) var tracks: [PlaybackTrack] = []
     private(set) var audioTrack: Int?
 
     /// The subtitle choice for a track inside the file: this, followed by the track's id.
@@ -134,8 +133,22 @@ final class PlayerEngine {
         if let start = item.creditsStart, start > 0, start < duration { found.append(Mark(kind: .credits, from: start, to: duration)) }
         return found.filter { $0.to > $0.from }
     }
-    var hasNext: Bool { index + 1 < items.count }
-    var hasPrevious: Bool { index > 0 }
+    private func sameTitle(_ i: Int) -> Bool {
+        i == index || items[i].sameStory(as: current, isSeries: post.isSeries)
+    }
+
+    var versions: [Int] { items.indices.filter { sameTitle($0) && !items[$0].qualities.isEmpty } }
+    private var nextIndex: Int? { items.indices.dropFirst(index + 1).first { !sameTitle($0) } }
+    var hasNext: Bool { nextIndex != nil }
+
+    func nextEpisode() {
+        if let nextIndex { start(nextIndex) }
+    }
+
+    func selectVersion(_ i: Int) {
+        guard i != index, versions.contains(i) else { return }
+        start(i, at: currentPosition ?? time, useStream: true)
+    }
 
     /// The previous key, as players have it: ten seconds into an episode it goes back to its
     /// start; before that, to the episode before. A film starts over.
@@ -160,7 +173,10 @@ final class PlayerEngine {
     }
 
     func previous() {
-        if playback.position > 10 || !hasPrevious { seek(to: 0) } else { start(index - 1) }
+        guard playback.position <= 10, let i = items.indices.prefix(index).last(where: { !sameTitle($0) }) else {
+            return seek(to: 0)
+        }
+        start(i)
     }
 
     init(request: PlaybackRequest, app: AppModel) {
@@ -183,7 +199,7 @@ final class PlayerEngine {
             toggle: { [weak self] in self?.toggle() },
             skip: { [weak self] in self?.skip($0) },
             seek: { [weak self] in self?.seek(to: $0) },
-            next: { [weak self] in if let self, self.hasNext { self.start(self.index + 1) } },
+            next: { [weak self] in self?.nextEpisode() },
             previous: { [weak self] in self?.previous() }
         ))
         heartbeat = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -260,8 +276,8 @@ final class PlayerEngine {
         // Watched into the credits: what comes next is kept, not the last second of this one, which
         // would open, end and close at once when the stream does not say how long the file is.
         if duration > 0, playback.position >= duration * 0.97 {
-            if items.indices.contains(index + 1) {
-                app.keepPoint(post: post.id, fileID: items[index + 1].fileID, seconds: 1)
+            if let nextIndex {
+                app.keepPoint(post: post.id, fileID: items[nextIndex].fileID, seconds: 1)
             } else {
                 app.forgetPoint(post: post.id)
             }
@@ -311,9 +327,10 @@ final class PlayerEngine {
         playback.onTick = { [weak self] seconds in self?.tick(seconds) }
         playback.onEnd = { [weak self] in self?.finished() }
         playback.onFail = { [weak self] in self?.failed() }
-        (playback as? MPVPlayback)?.onTracks = { [weak self] found in
-            self?.tracks = found
-            self?.audioTrack = found.first { !$0.subtitle }?.id
+        playback.onTracks = { [weak self, weak playback] found in
+            guard let self, self.playback === playback, !self.closed else { return }
+            self.tracks = found
+            self.audioTrack = found.first { !$0.subtitle && $0.selected }?.id
         }
         // The stream opened with a mix this Mac cannot decode: fall back to the stereo one.
         system?.onSilent = { [weak self] in
@@ -349,7 +366,7 @@ final class PlayerEngine {
     // MARK: Items
 
     /// Starts item `i`, from `position` if given, else from where the user left off.
-    func start(_ i: Int, at position: Double? = nil) {
+    func start(_ i: Int, at position: Double? = nil, useStream: Bool = false) {
         guard items.indices.contains(i) else { return close() }
         // Arrow presses still being added up were for the item that was playing.
         dropPendingSkip()
@@ -380,7 +397,7 @@ final class PlayerEngine {
         playingDirect = false
         direct = nil
         restoreTiming()
-        if app.settings.maxQuality, current.token != PlayerEngine.localToken {
+        if !useStream, app.settings.maxQuality, current.token != PlayerEngine.localToken {
             if downloads == nil { askForDownloads(then: quality, at: from) } else { playDirect(or: quality, at: from) }
         } else {
             load(quality, at: from)
@@ -525,7 +542,7 @@ final class PlayerEngine {
                 return close()
             }
             unattended += 1
-            start(index + 1)
+            nextEpisode()
         } else {
             close()
         }
@@ -631,6 +648,16 @@ final class PlayerEngine {
         current.qualities + (direct.map { [$0] } ?? [])
     }
 
+    /// A fixed rendition or stereo downmix can omit alternate audio groups.
+    /// Try the master without changing the user's saved audio preference.
+    func tryOriginalAudio(_ master: Quality) {
+        let at = currentPosition
+        mix = .original
+        playingDirect = false
+        load(master, at: at)
+        restoreTiming()
+    }
+
     func selectQuality(_ option: Quality) {
         guard option != quality else { return }
         let at = currentPosition
@@ -719,7 +746,7 @@ final class PlayerEngine {
             guard let skip = current.skipTarget(at: playback.position) else { return }
             seek(to: skip.to)
         case .next:
-            start(index + 1)
+            nextEpisode()
         }
     }
 
@@ -822,8 +849,9 @@ final class PlayerEngine {
     }
 
     func selectAudioTrack(_ id: Int) {
+        guard tracks.contains(where: { !$0.subtitle && $0.id == id }) else { return }
+        playback.selectAudio(id)
         audioTrack = id
-        (playback as? MPVPlayback)?.selectAudio(id)
     }
 
     /// 30nama has no Persian subtitle for this item: look on SubSource, and show the best one at once
