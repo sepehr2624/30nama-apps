@@ -96,7 +96,15 @@ struct SettingsView: View {
                         // Keys the user makes on other sites, kept on this Mac; everything works without them.
                         group(loc(.services)) {
                             keyField(loc(.subsourceKey), hint: loc(.subsourceKeyHint), service: .subsource, page: "https://subsource.net/dashboard/api", text: $subsourceKey)
-                            keyField(loc(.tmdbKey), hint: loc(.tmdbKeyHint), service: .tmdb, page: "https://www.themoviedb.org/settings/api", text: $tmdbKey)
+                            row(loc(.tmdbRegion)) {
+                                picker(TMDBRegion.allCases, selection: region, name: { loc($0.label) }) { region = $0 }
+                            }
+                            keyField(loc(.tmdbKey), hint: loc(.tmdbKeyHint), service: .tmdb,
+                                     page: "https://www.themoviedb.org/settings/api",
+                                     text: Binding(get: { MacTMDBKey.shared.value }, set: { MacTMDBKey.shared.set($0) }))
+                            if MacTMDBKey.shared.writeFailed {
+                                Text(loc(.keyWriteFailed)).font(.app(13)).foregroundStyle(Theme.accent).padding(.horizontal, 16)
+                            }
                             keyField(loc(.geminiKey), hint: loc(.geminiKeyHint), service: .gemini, page: "https://aistudio.google.com/apikey", text: $geminiKey)
                         }
                         group(loc(.about)) {
@@ -239,8 +247,8 @@ struct SettingsView: View {
 
     /// The user's own SubSource key, read by `SubtitleFinder`. Never leaves this Mac.
     @AppStorage("subsourceKey") private var subsourceKey = ""
-    /// The user's own TMDB key or read access token, read by `TMDBStore`.
-    @AppStorage("tmdbKey") private var tmdbKey = ""
+    /// Shared with the country buttons on title pages.
+    @AppStorage(TMDBRegion.preference) private var region = TMDBRegion.us
     /// The user's own Gemini key, read by the player to translate subtitles. Never leaves this Mac.
     @AppStorage(PlayerEngine.geminiKeyName) private var geminiKey = ""
 

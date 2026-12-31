@@ -66,6 +66,8 @@ struct DetailsView: View {
                 VStack(alignment: .leading, spacing: 40) {
                     header
                     if post.isSeries, let stream, stream.items.count > 1 { episodes(stream) }
+                    WatchProvidersView(post: post, canPlay: stream?.items.isEmpty == false)
+                        .id(post.id)
                     if !post.cast.isEmpty { cast }
                     // From TMDB, with the user's own key: the people behind the camera, and reviews.
                     if let extra = TMDBStore.shared.known[post.id] {

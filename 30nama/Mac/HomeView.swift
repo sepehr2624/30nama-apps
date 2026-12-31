@@ -17,6 +17,9 @@ struct HomeView: View {
     @State private var trending: [Post]?
     /// The rows a TMDB key adds; nil while on their way, empty when too few are on 30nama.
     @State private var extraRows: [TrendingRow: [Post]] = [:]
+    @AppStorage(TMDBRegion.preference) private var region = TMDBRegion.us
+    @State private var loadedRegion: TMDBRegion?
+    @State private var regionalRefresh = 0
     /// The ten best-loved films and series. The home feed no longer names a top ten of its own,
     /// so these are the first ten of the catalogue's "most popular" order.
     @State private var top: [String: [Post]] = HomeView.topCache
@@ -82,6 +85,10 @@ struct HomeView: View {
                 guard !Task.isCancelled else { return }
                 await load()
             }
+        }
+        // The country can change on a detail page even while the first home request is pending.
+        .task(id: "\(region.rawValue)|\(regionalRefresh)") {
+            if regionalRefresh > 0 { await loadRegionalRows(for: region) }
         }
         .task(id: "\(app.watchVersion)|\(app.continueVersion)") {
             // Once the row is up; the first time is `load`'s, with its stand-ins.
@@ -226,7 +233,8 @@ struct HomeView: View {
                 if section.id == feed.sections.first?.id, TMDBStore.key != nil, !app.inIran {
                     ForEach([(TrendingRow.fresh, S.freshSeries), (.pop, .popularFilms)], id: \.0) { row, title in
                         if extraRows[row]?.isEmpty != true {
-                            ArrivingShelf(title: loc(title), posts: extraRows[row], card: .poster) { post in
+                            ArrivingShelf(title: "\(loc(title)) · \(loc(region.label)) · TMDB",
+                                          posts: loadedRegion == region ? extraRows[row] : nil, card: .poster) { post in
                                 PosterCard(post: post) { nav.open(post) }
                             }
                         }
@@ -269,6 +277,8 @@ struct HomeView: View {
             if feed == nil { failed = true }
         }
         await loadTop()
+        guard !Task.isCancelled else { return }
+        regionalRefresh += 1
         // The row there was before the two TMDB ones is not kept waiting behind them.
         if trending?.isEmpty ?? true {
             let found = await app.trendingThisWeek()
@@ -276,11 +286,15 @@ struct HomeView: View {
             trending = found
             HomeView.trendingCame = !found.isEmpty
         }
-        if TMDBStore.key != nil, !app.inIran {
-            // Asked again when it came back empty, as it does with no connection.
-            for row in [TrendingRow.fresh, .pop] where extraRows[row]?.isEmpty ?? true {
-                extraRows[row] = await app.trendingRow(row)
-            }
+    }
+
+    private func loadRegionalRows(for country: TMDBRegion) async {
+        guard TMDBStore.key != nil, !app.inIran, !Task.isCancelled else { return }
+        if loadedRegion != country { extraRows = [:]; loadedRegion = country }
+        for row in [TrendingRow.fresh, .pop] where extraRows[row]?.isEmpty ?? true {
+            let posts = await app.trendingRow(row, region: country)
+            guard !Task.isCancelled, country == loadedRegion else { return }
+            extraRows[row] = posts
         }
     }
 

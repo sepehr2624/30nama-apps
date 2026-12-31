@@ -114,6 +114,7 @@ enum TMDB {
     }
 
     struct Info: Equatable {
+        var tmdbID: Int?
         /// The title written as its own artwork, on a clear ground.
         var logo: URL?
         /// The YouTube id of the official trailer.
@@ -128,7 +129,7 @@ enum TMDB {
     static let jobs = ["Director", "Creator", "Screenplay", "Writer", "Novel", "Original Music Composer", "Director of Photography"]
 
     static func info(in details: JSON, lang: Lang) -> Info {
-        var info = Info()
+        var info = Info(tmdbID: details["id"].int)
 
         // A logo in the interface's language if there is one, else English, else one with no text.
         let logos = details["images"]["logos"].array

@@ -102,7 +102,11 @@ enum TrendingRow: String, CaseIterable {
     /// A row with fewer titles than this is not worth showing.
     static let minimum = 5
 
-    func sources(now: Date = Date()) -> [Source] {
+    func sources(now: Date = Date(), region: TMDBRegion? = nil) -> [Source] {
+        var availability: [String: String] = [:]
+        if let region {
+            availability = ["watch_region": region.rawValue, "with_watch_monetization_types": "flatrate|free|ads|rent|buy"]
+        }
         switch self {
         case .trend:
             return [Source(path: "/trending/all/week", params: ["language": "en-US"], kind: nil)]
@@ -118,12 +122,14 @@ enum TrendingRow: String, CaseIterable {
                     "language": "en-US", "air_date.gte": since, "sort_by": "popularity.desc", "vote_count.gte": "200",
                     // No talk shows, news, reality or soaps.
                     "without_genres": "10767,10763,10764,10766", "page": String(page),
-                ], kind: .tv)
+                ].merging(availability) { _, new in new }, kind: .tv)
             }
         case .pop:
             return [
-                Source(path: "/movie/now_playing", params: ["language": "en-US", "region": "US"], kind: .movie),
-                Source(path: "/trending/movie/day", params: ["language": "en-US"], kind: .movie),
+                Source(path: "/movie/now_playing", params: ["language": "en-US", "region": (region ?? .us).rawValue], kind: .movie),
+                region == nil
+                    ? Source(path: "/trending/movie/day", params: ["language": "en-US"], kind: .movie)
+                    : Source(path: "/discover/movie", params: availability.merging(["language": "en-US", "sort_by": "popularity.desc"]) { _, new in new }, kind: .movie),
             ]
         }
     }
@@ -230,7 +236,11 @@ actor Trending {
 
     private var cache: [String: Entry] = [:]
     private var cacheLoaded = false
-    private var running: [TrendingRow: Task<[Post], Never>] = [:]
+    private struct RowKey: Hashable {
+        let row: TrendingRow
+        let region: TMDBRegion?
+    }
+    private var running: [RowKey: Task<[Post], Never>] = [:]
 
     /// The fields of a 30nama post that lists and the billboard draw from.
     private static let keptPostKeys = ["id", "post_type", "options", "info", "title", "plot", "genre", "image", "score"]
@@ -247,20 +257,25 @@ actor Trending {
     }
 
     /// The titles of a row, in TMDB's order. Empty when too few of them are on 30nama, or TMDB could not be reached.
-    func row(_ row: TrendingRow) async -> [Post] {
-        if let task = running[row] { return await task.value }
-        let task = Task { await build(row) }
-        running[row] = task
+    func row(_ row: TrendingRow, region: TMDBRegion? = nil, known: [Post] = []) async -> [Post] {
+        let lookup = RowKey(row: row, region: row == .trend ? nil : region)
+        if let task = running[lookup] { return await task.value }
+        let task = Task { await build(row, region: lookup.region, known: known) }
+        running[lookup] = task
         let posts = await task.value
-        running[row] = nil
+        running[lookup] = nil
         return posts
     }
 
-    private func build(_ row: TrendingRow) async -> [Post] {
+    private func build(_ row: TrendingRow, region: TMDBRegion?, known: [Post]) async -> [Post] {
         loadCache()
         var lists: [[TMDBItem]] = []
-        for source in row.sources(now: now()) { lists.append(await list(source)) }
+        for source in row.sources(now: now(), region: region) { lists.append(await list(source)) }
         let candidates = row.candidates(from: lists)
+        // Searches are rate-limited. Reuse an exact home card before asking the catalogue.
+        let local = Dictionary(grouping: known.filter { !$0.comingSoon && $0.year != nil }) {
+            TitleMatch.normalize($0.cleanEnglishTitle ?? "")
+        }
 
         // Up to four lookups at a time, and no new ones once the row is full.
         let found = await withTaskGroup(of: (Int, Post?).self) { group -> [(Int, Post)] in
@@ -268,9 +283,18 @@ actor Trending {
             while true {
                 while active < 4, next < candidates.count, found.count < row.cap {
                     let index = next
-                    group.addTask { (index, await self.resolve(candidates[index])) }
+                    let item = candidates[index]
+                    let title = TitleMatch.normalize(item.title)
+                    let match = title.isEmpty ? nil : local[title]?.first {
+                        $0.isSeries == (item.kind == .tv) && $0.year == item.year
+                    }
+                    if let match {
+                        found.append((index, match))
+                    } else {
+                        group.addTask { (index, await self.resolve(item)) }
+                        active += 1
+                    }
                     next += 1
-                    active += 1
                 }
                 guard let (index, post) = await group.next() else { break }
                 active -= 1

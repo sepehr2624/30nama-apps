@@ -8,7 +8,11 @@ final class TMDBStore {
     static let shared = TMDBStore()
 
     static var key: String? {
+        #if os(macOS)
+        let value: String? = MacTMDBKey.shared.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        #else
         let value = UserDefaults.standard.string(forKey: "tmdbKey")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        #endif
         return value?.isEmpty == false ? value : nil
     }
 
@@ -28,6 +32,7 @@ final class TMDBStore {
         // A new key, or none: what was looked up with the old one may not hold.
         if TMDBStore.key != usedKey {
             usedKey = TMDBStore.key
+            quietUntil = .distantPast
             forget()
         }
         if let info = known[post.id] { return info }
@@ -241,7 +246,7 @@ final class TMDBStore {
 
     private enum Stored { case found(JSON), missed }
 
-    private static let folder: URL = {
+    static let folder: URL = {
         let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("30nama-tmdb", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         // One file per title ever opened: those long past use go, so the folder does not only grow.

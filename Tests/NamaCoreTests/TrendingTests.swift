@@ -234,6 +234,17 @@ final class TrendingTests: XCTestCase {
         XCTAssertEqual(net.tmdbRequests.first?.url?.absoluteString, "https://api.themoviedb.org/3/trending/all/week?language=en-US")
     }
 
+    func testHomeMatchesSaveSearchesOnlyForExactTitlesOfSameKindAndYear() async {
+        let net = stockedCatalogue()
+        let known = posts([post(201, "Film N1x"), post(202, "Film N2x", year: 2020),
+                           post(203, "Film N3x", series: true), post(204, "Film N4x", soon: true)])
+        let trending = Trending(key: "t", transport: net.transport, search: net.search)
+        let row = await trending.row(.trend, known: known)
+        XCTAssertEqual(row.map(\.id), [201, 102, 103, 104, 105, 106])
+        XCTAssertFalse(net.searches.contains("Film N1x"))
+        XCTAssertEqual(net.searches.count, 5)
+    }
+
     func testRowIsCappedAndStopsSearchingOnceFull() async throws {
         let net = stockedCatalogue(count: 30)
         let trending = Trending(key: "t", transport: net.transport, search: net.search)

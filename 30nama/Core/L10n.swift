@@ -6,6 +6,8 @@ import Foundation
 enum S: String, CaseIterable {
     case home, search, browse, settings, movies, series, anime, movie
     case miniseries, airing, betweenSeasons, seriesEnded, loadMoreResults, noMatchesYet
+    case tmdbRegion, canada, unitedStates, watchElsewhere, watchSubscription, watchAds, watchRent, watchBuy
+    case watchKeyHint, watchEmpty, watchError, watchSource, watchSample, streamReady, streamListed, streamUnknown, keyWriteFailed
     case signIn, scanTitle, step1, step2, step3, orEnterCode, waiting, expired, codeFailed, guest, newCode, welcome
     case loading, error, tryAgain, retry, noConnection, siteOutOfReach
     case continueWatching, newReleases, suggested, top10, featured
@@ -221,6 +223,13 @@ struct Loc: Equatable {
         .endsAt: "Ends at",
         .offline: "No internet. Showing what was saved.",
         .freshSeries: "New and returning series",
+        .tmdbRegion: "TMDB region", .canada: "Canada", .unitedStates: "United States",
+        .watchElsewhere: "Other ways to watch", .watchSubscription: "Subscription", .watchAds: "With ads", .watchRent: "Rent", .watchBuy: "Buy",
+        .watchKeyHint: "Add your optional TMDB key in Settings › Other services to see providers and regional lists.",
+        .watchEmpty: "No providers listed for this country.", .watchError: "Could not load provider information.",
+        .watchSource: "Availability by JustWatch via TMDB", .watchSample: "Sample data",
+        .streamReady: "30nama · Stream available", .streamListed: "30nama · Listed for streaming, access unverified",
+        .streamUnknown: "30nama · Streaming availability unconfirmed", .keyWriteFailed: "Could not save the key on this Mac.",
         .popularFilms: "Popular films now",
         .partOf: "Part {at} of {of}",
         .geminiKey: "Gemini key",
@@ -333,6 +342,13 @@ struct Loc: Equatable {
         .endsAt: "تا ساعت",
         .offline: "اینترنت وصل نیست. آخرین نسخهٔ ذخیره‌شده نشان داده می‌شود.",
         .freshSeries: "سریال‌های تازه و برگشته",
+        .tmdbRegion: "کشور TMDB", .canada: "کانادا", .unitedStates: "آمریکا",
+        .watchElsewhere: "سایر سرویس‌های پخش", .watchSubscription: "اشتراکی", .watchAds: "با تبلیغ", .watchRent: "اجاره", .watchBuy: "خرید",
+        .watchKeyHint: "برای دیدن سرویس‌ها و فهرست‌های منطقه‌ای، کلید اختیاری TMDB را در تنظیمات، بخش «سرویس‌های دیگر» وارد کنید.",
+        .watchEmpty: "برای این کشور سرویسی ثبت نشده است.", .watchError: "دریافت اطلاعات سرویس‌های پخش ممکن نشد.",
+        .watchSource: "اطلاعات پخش از JustWatch به‌واسطهٔ TMDB", .watchSample: "دادهٔ آزمایشی",
+        .streamReady: "۳۰نما · پخش در دسترس است", .streamListed: "۳۰نما · پخش در فهرست ثبت شده، دسترسی شما بررسی نشده است",
+        .streamUnknown: "۳۰نما · امکان پخش تأیید نشده است", .keyWriteFailed: "ذخیرهٔ کلید روی این مک ممکن نشد.",
         .popularFilms: "فیلم‌های پرطرفدار این روزها",
         .partOf: "قسمت {at} از {of}",
         .geminiKey: "کلید Gemini",
@@ -445,6 +461,13 @@ struct Loc: Equatable {
         .endsAt: "ينتهي في",
         .offline: "لا يوجد اتصال. يُعرض آخر ما حُفظ.",
         .freshSeries: "مسلسلات جديدة وعائدة",
+        .tmdbRegion: "بلد TMDB", .canada: "كندا", .unitedStates: "الولايات المتحدة",
+        .watchElsewhere: "خدمات مشاهدة أخرى", .watchSubscription: "اشتراك", .watchAds: "مع إعلانات", .watchRent: "استئجار", .watchBuy: "شراء",
+        .watchKeyHint: "أدخل مفتاح TMDB الاختياري في الإعدادات ضمن «خدمات أخرى» لعرض الخدمات والقوائم المحلية.",
+        .watchEmpty: "لا توجد خدمات مسجّلة لهذا البلد.", .watchError: "تعذّر تحميل معلومات خدمات المشاهدة.",
+        .watchSource: "معلومات المشاهدة من JustWatch عبر TMDB", .watchSample: "بيانات تجريبية",
+        .streamReady: "30nama · البث متاح", .streamListed: "30nama · البث مدرج ولم يتم التحقق من إمكانية وصولك",
+        .streamUnknown: "30nama · إتاحة البث غير مؤكدة", .keyWriteFailed: "تعذّر حفظ المفتاح على هذا الجهاز.",
         .popularFilms: "أفلام رائجة الآن",
         .partOf: "الجزء {at} من {of}",
         .geminiKey: "مفتاح Gemini",

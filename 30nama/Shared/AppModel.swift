@@ -172,7 +172,7 @@ enum SessionStore {
     /// every time it is built, and the keychain would ask for the login password after each
     /// update. Only a build signed by a team uses it; the others keep the token in a file that
     /// nobody but the user can read.
-    private static let keychainFits: Bool = {
+    static let keychainFits: Bool = {
         var code: SecCode?
         var fixed: SecStaticCode?
         var info: CFDictionary?
@@ -496,7 +496,7 @@ final class AppModel {
 
     /// One of the rows TMDB is asked for. "New and returning series" and "Popular films now" need
     /// the user's own key; without one they come empty (from the Tizen, Android and Windows apps).
-    func trendingRow(_ row: TrendingRow) async -> [Post] {
+    func trendingRow(_ row: TrendingRow, region: TMDBRegion? = nil) async -> [Post] {
         // The rows are TMDB's.
         guard !inIran else { return [] }
         let key = TMDBStore.key
@@ -508,7 +508,13 @@ final class AppModel {
                 try await api.get("search", ["query": query, "streamonly": APIClient.streamOnly(false), "page": "1"], background: true)
             })
         }
-        return await trending?.service.row(row) ?? []
+        var known: [Post] = []
+        #if os(macOS)
+        if let homeCache, homeCache.lang == settings.lang, !homeIsStale {
+            known = homeCache.feed.heroes + homeCache.feed.sections.flatMap(\.posts)
+        }
+        #endif
+        return await trending?.service.row(row, region: region, known: known) ?? []
     }
 
     @ObservationIgnored private var trending: (key: String?, service: Trending)?
