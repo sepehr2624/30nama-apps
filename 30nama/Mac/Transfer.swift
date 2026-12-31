@@ -62,6 +62,7 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var map: SegmentMap?
     /// How many connections the server is taking; fewer than asked for when one goes unanswered.
     private var cap = Transfer.connections
+    private var preferredConnections = Transfer.connections
     /// Connections waiting to try again: they still count against the cap.
     private var waiting = 0
     private var size: Int64 = 0
@@ -78,7 +79,7 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     ///   - folder: Where the partial file and its record are kept.
     ///   - progress: Bytes in and bytes in all, now and then; on the transfer's own queue.
     ///   - finished: Called once, unless the transfer is stopped first; on the transfer's own queue.
-    init(id: String, address: URL, folder: URL,
+    init(id: String, address: URL, folder: URL, configuration: URLSessionConfiguration = .default,
          progress: @escaping @Sendable (Int64, Int64) -> Void, finished: @escaping @Sendable (Outcome) -> Void) {
         self.id = id
         self.address = address
@@ -87,7 +88,6 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         self.progress = progress
         self.finished = finished
         super.init()
-        let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 30
         configuration.httpMaximumConnectionsPerHost = Transfer.connections + 1
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -111,9 +111,10 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         return (record.segments.reduce(0) { $0 + $1.downloaded }, record.size)
     }
 
-    func start() {
+    func start(connections: Int = Transfer.connections) {
         queue.addOperation { [self] in
             guard !stopped else { return }
+            preferredConnections = max(1, connections)
             try? FileManager.default.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true)
             // Going on from an earlier run, if its record and its file are both still here.
             if let data = try? Data(contentsOf: recordFile), let record = try? JSONDecoder().decode(TransferRecord.self, from: data),
@@ -131,8 +132,9 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
 
     /// Cuts every connection and keeps what arrived, for `start` on a new transfer to go on from.
-    func stop() {
+    func stop(completion: (@Sendable () -> Void)? = nil) {
         queue.addOperation { [self] in
+            defer { completion?() }
             guard !stopped else { return }
             stopped = true
             probe?.cancel()
@@ -172,10 +174,19 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     // MARK: Connections
 
+    /// Let existing ranges finish; never interrupt a file on a power change.
+    func setConnectionLimit(_ count: Int) {
+        queue.addOperation { [self] in
+            guard !stopped, preferredConnections != count else { return }
+            preferredConnections = max(1, count)
+            fill()
+        }
+    }
+
     /// Puts every free connection to work, up to the most allowed.
     private func fill() {
         guard !stopped, let map else { return }
-        while workers.count + waiting < cap, let segment = map.nextWork() {
+        while workers.count + waiting < min(cap, preferredConnections), let segment = map.nextWork() {
             launch(Worker(segment))
         }
         if workers.isEmpty, waiting == 0, map.isComplete { finish() }

@@ -13,6 +13,7 @@ struct NamaMacApp: App {
         FilteredNetwork.start()
         #endif
         let model = AppModel()
+        _ = ResourceMonitor.shared
         _app = State(initialValue: model)
         _downloads = State(initialValue: Downloads(app: model))
         AppFont.register()
@@ -28,6 +29,15 @@ struct NamaMacApp: App {
                 .environment(app)
                 .environment(downloads)
                 .environment(updater)
+                .onChange(of: downloads.effectiveLimit) { _, _ in
+                    if app.settings.downloadsAtOnce == 0 { downloads.applyRules() }
+                }
+                .onChange(of: downloads.connections) { _, _ in downloads.updateConnections() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in downloads.applyRules() }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in downloads.applyRules() }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                    downloads.applyRules()
+                }
                 .frame(minWidth: 1120, minHeight: 720)
                 .background(WindowPlace(playerOpen: { [app] in app.playback != nil }))
                 // Every hour while open, and when the app comes to the front after an hour or more:
@@ -116,11 +126,11 @@ struct RootView: View {
     /// Whether ambient motion may run without end. The user can say; left to itself the app gives
     /// it to a Mac that can afford it, and never while the Mac is saving power.
     private var lively: Bool {
-        guard !reduceMotion else { return false }
+        guard !reduceMotion, scenePhase == .active, ResourceMonitor.shared.policy.allowsMotion else { return false }
         switch app.settings.effects {
         case .full: return true
         case .light: return false
-        case .auto: return Machine.isFast && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        case .auto: return Machine.isFast
         }
     }
 

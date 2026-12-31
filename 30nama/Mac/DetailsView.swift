@@ -124,7 +124,7 @@ struct DetailsView: View {
             }
         }
         // A few seconds on the page with nothing else going on: let the film itself play behind it.
-        .task(id: "\(stream != nil)|\(app.playback == nil)|\(windowState == .key)|\(nav.opened.last == .title(preview))|\(trailerFailed)") { await runTeaser() }
+        .task(id: "\(stream != nil)|\(canPreview)|\(calm)|\(trailerFailed)") { await runTeaser() }
         .task(id: app.watchVersion) {
             // Back from the player: where to resume has moved.
             if stream != nil { await loadStream(quietly: true) }
@@ -166,14 +166,18 @@ struct DetailsView: View {
 
     // MARK: Teaser
 
+    @AppStorage(StoredCaches.dataSaverKey) private var dataSaver = false
+    private var canPreview: Bool {
+        app.playback == nil && windowState == .key && nav.opened.last == .title(preview)
+            && !dataSaver && ResourceMonitor.shared.policy.allowsBackgroundVideo
+    }
+
     /// Plays something behind the page, without sound: the trailer, which says what the title is
     /// about, when TMDB has one and YouTube can be reached; otherwise a stretch of the film itself,
     /// in its smallest picture. Once per visit, and only while the page is what the user is looking
     /// at. Neither tells 30nama anything, so it counts neither as a request nor as watching.
     private func runTeaser() async {
-        // Not with Data saver on: a moving picture behind a page is only there to look at.
-        let quiet = app.playback == nil && windowState == .key && nav.opened.last == .title(preview) && !calm && !StoredCaches.dataSaver
-        guard quiet else {
+        guard canPreview && !calm else {
             await endTeaser()
             return
         }
@@ -438,8 +442,8 @@ struct DetailsView: View {
             }
             // A still from each streaming episode of the season in sight, taken one at a time.
             // Not while an episode plays, and no longer once the page is left: the line is the film's.
-            .task(id: "\(season)|\(stream.items.count)|\(app.playback == nil)") {
-                guard !StoredCaches.dataSaver, app.playback == nil else {
+            .task(id: "\(season)|\(stream.items.count)|\(canPreview)") {
+                guard canPreview else {
                     EpisodeStills.shared.stop()
                     return
                 }

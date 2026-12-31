@@ -1,5 +1,45 @@
 import Foundation
 
+/// Asking for a file next never interrupts one already running.
+struct DownloadOrder: Comparable {
+    let added: Date
+    let promoted: Date?
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        switch (lhs.promoted, rhs.promoted) {
+        case (let a?, let b?) where a != b: return a > b
+        case (_?, nil): return true
+        case (nil, _?): return false
+        default: return lhs.added < rhs.added
+        }
+    }
+}
+
+/// Sample the existing progress callbacks. A resumed file starts a new measurement.
+struct DownloadRate {
+    private var sample: (bytes: Int64, time: TimeInterval)?
+    private(set) var bytesPerSecond: Double = 0
+
+    mutating func record(_ bytes: Int64, at time: TimeInterval) {
+        guard let last = sample, bytes >= last.bytes, time >= last.time else {
+            sample = (bytes, time)
+            bytesPerSecond = 0
+            return
+        }
+        let elapsed = time - last.time
+        guard elapsed >= 1 else { return }
+        let rate = Double(bytes - last.bytes) / elapsed
+        bytesPerSecond = bytesPerSecond == 0 ? rate : bytesPerSecond * 0.7 + rate * 0.3
+        sample = (bytes, time)
+    }
+
+    func remaining(received: Int64, expected: Int64) -> TimeInterval? {
+        guard expected > received, expected < Int64.max, bytesPerSecond > 0 else { return nil }
+        let seconds = Double(expected - received) / bytesPerSecond
+        return seconds < 365 * 86_400 ? seconds.rounded(.up) : nil
+    }
+}
+
 /// When a download that failed is worth trying again, and how long to wait first. A dropped
 /// connection, a busy server or a time-out are passing; a refusal (an expired link, a missing
 /// file) is not. Waits double from two seconds, with a little jitter, and a server's own
@@ -30,6 +70,14 @@ enum RetryPolicy {
 /// 30nama's own desktop app. `from` to `to` in whole hours of local time, and across midnight
 /// when `from` is the later one: 2 to 8 is the early morning, 23 to 7 the night.
 enum DownloadHours {
+    /// A single wake-up at the next local boundary, including nights across a clock change.
+    static func nextChange(from: Int?, to: Int?, after date: Date, calendar: Calendar = .current) -> Date? {
+        guard let from, let to, from != to else { return nil }
+        let hour = open(from: from, to: to, at: date, calendar: calendar) ? to : from
+        return calendar.nextDate(after: date, matching: DateComponents(hour: hour, minute: 0, second: 0),
+                                 matchingPolicy: .nextTime)
+    }
+
     /// Whether downloads may run at `date`. No hours set, or the same hour twice, is any time.
     static func open(from: Int?, to: Int?, at date: Date, calendar: Calendar = .current) -> Bool {
         guard let start = from, let end = to, start != end else { return true }

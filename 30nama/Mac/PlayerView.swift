@@ -13,6 +13,11 @@ struct PlayerView: View {
     @Environment(\.layoutDirection) private var direction
 
     @State private var engine: PlayerEngine?
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(StoredCaches.dataSaverKey) private var dataSaver = false
+    private var previewLimit: Int {
+        scenePhase == .active && !dataSaver ? ResourceMonitor.shared.policy.previewFrames : 0
+    }
     /// The setting for light around the picture instead of black bars.
     @AppStorage("ambientLight") private var ambientLight = true
     @State private var controls = true
@@ -106,9 +111,11 @@ struct PlayerView: View {
         .animation(Theme.glide, value: episodes)
         .animation(Theme.glide, value: keys)
         .animation(.easeOut(duration: 0.18), value: engine?.pendingSkip != 0)
+        .onChange(of: previewLimit) { _, limit in engine?.preview.setLimit(limit) }
         .onAppear {
             let engine = PlayerEngine(request: request, app: app)
             self.engine = engine
+            engine.preview.setLimit(previewLimit)
             engine.begin()
             focused = true
             wake()

@@ -27,6 +27,15 @@ final class ImagePipeline: @unchecked Sendable {
 
     private func key(_ url: URL, _ maxPixel: Int) -> String { "\(maxPixel)|\(url.absoluteString)" }
 
+    /// Memory pressure should never erase artwork on disk.
+    func adjustMemory(toMiB budget: Int, purge: Bool) {
+        cache.totalCostLimit = budget * 1_048_576
+        if purge {
+            cache.removeAllObjects()
+            BlurPlaceholder.clear()
+        }
+    }
+
     /// Forgets every picture kept on disk and in memory (Settings' clear button).
     func clear() {
         session.configuration.urlCache?.removeAllCachedResponses()
@@ -73,6 +82,8 @@ final class ImagePipeline: @unchecked Sendable {
 /// BlurHash placeholders, decoded once per hash.
 enum BlurPlaceholder {
     private static let cache = NSCache<NSString, PlatformImage>()
+
+    static func clear() { cache.removeAllObjects() }
 
     static func image(_ hash: String?) -> PlatformImage? {
         guard let hash else { return nil }

@@ -12,7 +12,8 @@ import Observation
 @Observable
 final class SeekPreview {
     static let step: Double = 5
-    private static let kept = 40
+    @ObservationIgnored private var kept = 0
+    @ObservationIgnored private var source: URL?
 
     /// The frames taken so far, by point. Read by the timeline.
     private(set) var frames: [Double: CGImage] = [:]
@@ -36,6 +37,14 @@ final class SeekPreview {
 
     /// The stream the frames are taken from; nil for none. What was taken from the one before is let go.
     func open(_ url: URL?) {
+        source = url
+        setLimit(kept)
+    }
+
+    func setLimit(_ limit: Int) {
+        kept = limit
+        while order.count > kept { frames[order.removeFirst()] = nil }
+        let url = kept == 0 ? nil : source
         let changed = state.lock.withLock { () -> Bool in
             guard url != state.url else { return false }
             state.url = url
@@ -47,7 +56,7 @@ final class SeekPreview {
         guard changed else { return }
         frames = [:]
         order = []
-        if url != nil, thread == nil { start() }
+        if thread != nil { state.signal.signal() }
     }
 
     @ObservationIgnored private var order: [Double] = []
@@ -61,7 +70,10 @@ final class SeekPreview {
             state.wanted = point
             return true
         }
-        if asked { state.signal.signal() }
+        if asked {
+            if thread == nil { start() }
+            state.signal.signal()
+        }
         return nil
     }
 
@@ -73,10 +85,11 @@ final class SeekPreview {
     private func start() {
         let state = self.state
         let thread = Thread { [weak self] in
-            let reader = FrameReader { state.lock.withLock { state.closed } }
+            let reader = FrameReader { state.lock.withLock { state.closed || state.url == nil } }
             defer { reader.close() }
             while true {
                 state.signal.wait()
+                if state.lock.withLock({ state.url == nil }) { reader.close() }
                 while true {
                     let job = state.lock.withLock { () -> (URL, Int, Double)?? in
                         if state.closed { return .some(nil) }
@@ -97,7 +110,7 @@ final class SeekPreview {
                         guard let self, generation == state.lock.withLock({ state.generation }) else { return }
                         self.frames[point] = frame
                         self.order.append(point)
-                        while self.order.count > SeekPreview.kept { self.frames[self.order.removeFirst()] = nil }
+                        while self.order.count > self.kept { self.frames[self.order.removeFirst()] = nil }
                     }
                 }
             }

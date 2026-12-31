@@ -23,8 +23,8 @@ struct Settings: Equatable {
     var downloadFolder: String?
     /// Mac only: a cap on download speed in megabytes a second; zero is none.
     var downloadLimit = 0
-    /// Mac only: how many files come in at once; the rest wait their turn, oldest first.
-    var downloadsAtOnce = 1
+    /// Mac only: zero adapts to the device. Saved positive limits remain manual.
+    var downloadsAtOnce = 0
     /// Mac only: the hours downloads may run in (see `DownloadHours`); nil is any time.
     var downloadFrom: Int?
     var downloadTo: Int?

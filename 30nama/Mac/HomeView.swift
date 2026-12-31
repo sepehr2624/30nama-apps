@@ -184,6 +184,7 @@ struct HomeView: View {
     /// the user is reading it. It costs nothing while it rests.
     private var resting: Bool {
         calm || paused || !inSight || !nav.opened.isEmpty || app.playback != nil || windowState != .key
+            || !ResourceMonitor.shared.policy.allowsMotion
     }
 
     /// The section a row of the home feed stands for, when it is a whole one.

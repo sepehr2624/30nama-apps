@@ -60,6 +60,15 @@ struct SettingsView: View {
                         subtitles
                         storage
                         group(loc(.performance)) {
+                            let monitor = ResourceMonitor.shared
+                            row(loc(.resourceMode)) {
+                                picker(ResourceMode.allCases, selection: monitor.mode, name: { loc($0.label) }) { monitor.mode = $0 }
+                            }
+                            Text("\(loc(.artworkBudget)) \(loc.num(monitor.policy.artworkMiB)) \(loc(.megabytes)) · \(loc(.downloadsAtOnce)) \(loc.num(downloads.effectiveLimit))")
+                                .font(.app(12))
+                                .foregroundStyle(Theme.text3)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
                             row(loc(.effects)) {
                                 picker(Effects.allCases, selection: app.settings.effects, name: { loc($0.label) }) { value in
                                     app.update { $0.effects = value }
@@ -281,9 +290,9 @@ struct SettingsView: View {
                 }
             }
             row(loc(.downloadsAtOnce)) {
-                picker([1, 2, 3, 5], selection: app.settings.downloadsAtOnce, name: { loc.num($0) }) { value in
+                picker([0, 1, 2, 3, 5], selection: app.settings.downloadsAtOnce, name: { $0 == 0 ? loc(.resourceAuto) : loc.num($0) }) { value in
                     app.update { $0.downloadsAtOnce = value }
-                    downloads.applyRules()
+                    if value > 0 { downloads.applyRules() }
                 }
             }
             row(loc(.downloadSpeed)) {

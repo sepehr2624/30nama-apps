@@ -360,7 +360,7 @@ final class PlayerEngine {
         }
         // From the lowest quality, unless Data saver is on.
         let lowest = current.qualities.filter { !$0.isAuto && $0.height > 0 }.min { $0.height < $1.height } ?? quality
-        preview.open(StoredCaches.dataSaver ? nil : lowest.url)
+        preview.open(lowest.url)
         let from = position ?? resumePosition()
         startOverBefore = position == nil ? from.map { $0 + 10 } : nil
         // "Max": the download file itself, once 30nama has said which there are; the stream where

@@ -23,6 +23,9 @@ struct DownloadItem: Identifiable, Codable, Equatable {
     var held: Bool?
     /// Waiting for its turn: only so many files come in at once (Settings), the oldest first.
     var queued: Bool?
+    var promoted: Date?
+    var order: DownloadOrder { DownloadOrder(added: added ?? .distantPast, promoted: promoted) }
+    var inQueue: Bool { state == .running || (state == .paused && (held == true || queued == true)) }
 
     // What it is a file of. Missing in items saved by the first version, which knew less.
     var postID: Int?
@@ -95,9 +98,39 @@ final class Downloads {
     }
 
     private(set) var items: [DownloadItem] = []
+    private(set) var positions: [String: Int] = [:]
     @ObservationIgnored private var transfers: [String: Transfer] = [:]
     @ObservationIgnored private var playersByType: [String: [Player]] = [:]
     @ObservationIgnored private weak var app: AppModel?
+    @ObservationIgnored private var boundary: Timer?
+    @ObservationIgnored private var stopping: Set<String> = []
+    @ObservationIgnored private var rates: [String: DownloadRate] = [:]
+    private(set) var queuePaused = UserDefaults.standard.bool(forKey: "downloadQueuePaused")
+
+    func rate(for id: String) -> DownloadRate? { rates[id] }
+
+    func toggleQueue() {
+        queuePaused.toggle()
+        UserDefaults.standard.set(queuePaused, forKey: "downloadQueuePaused")
+        applyRules()
+    }
+
+    func promote(_ id: String) {
+        change(id) { $0.promoted = Date() }
+        pump()
+    }
+
+    var effectiveLimit: Int {
+        ResourceMonitor.shared.policy.downloadLimit(manual: app?.settings.downloadsAtOnce ?? 0,
+                                                     playing: app?.playback != nil)
+    }
+
+    var connections: Int { ResourceMonitor.shared.policy.connectionLimit(playing: app?.playback != nil) }
+
+    func updateConnections() {
+        let count = connections
+        for transfer in transfers.values { transfer.setConnectionLimit(count) }
+    }
 
     /// Where files are kept while they come in, with a record of which parts are here.
     nonisolated static var partsFolder: URL {
@@ -153,26 +186,33 @@ final class Downloads {
             }
         }
         applyRules()
-        Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                self?.applyRules()
-            }
-        }
     }
 
-    /// The speed limit and the download hours, as Settings has them now: called every half
-    /// minute, and at once when they are changed.
+    /// No timer for empty, manually paused or unrestricted queues.
+    private func scheduleBoundary() {
+        boundary?.invalidate()
+        boundary = nil
+        guard !queuePaused, let settings = app?.settings, items.contains(where: \.inQueue),
+              let next = DownloadHours.nextChange(from: settings.downloadFrom, to: settings.downloadTo, after: Date()) else { return }
+        let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.applyRules() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        boundary = timer
+    }
+
     func applyRules() {
         guard let settings = app?.settings else { return }
         Transfer.limit.bytesPerSecond = Double(settings.downloadLimit) * 1_048_576
+        guard items.contains(where: \.inQueue) else { return }
         let open = DownloadHours.open(from: settings.downloadFrom, to: settings.downloadTo, at: Date())
         for item in items {
-            if !open, item.state == .running {
-                transfers.removeValue(forKey: item.id)?.stop()
+            if (!open || queuePaused), item.state == .running {
+                stop(item.id)
                 change(item.id) {
                     $0.state = .paused
-                    $0.held = true
+                    $0.held = open ? nil : true
+                    $0.queued = open ? true : nil
                 }
             } else if open, item.held == true {
                 change(item.id) {
@@ -184,31 +224,41 @@ final class Downloads {
         pump()
     }
 
-    /// Starts the files waiting their turn while there is room, the one asked for first going
-    /// first: so a whole season comes in an episode at a time, in order. Stops the newest ones
-    /// again when there are more coming in than Settings now allows.
+    /// Keep episodes in order unless the user has moved one to the front.
     private func pump() {
-        defer { save() }
-        guard hoursOpen else { return }
-        let allowed = max(1, app?.settings.downloadsAtOnce ?? 1)
+        defer {
+            scheduleBoundary()
+            save()
+        }
+        let open = !queuePaused && hoursOpen
+        let allowed = effectiveLimit
         let running = items.filter { $0.state == .running }.sorted { ($0.added ?? .distantPast) < ($1.added ?? .distantPast) }
-        for extra in running.dropFirst(allowed) {
-            transfers.removeValue(forKey: extra.id)?.stop()
+        // A temporary power change must not restart a server's non-resumable transfer.
+        for extra in running.dropFirst(allowed) where app?.settings.downloadsAtOnce != 0 {
+            stop(extra.id)
             change(extra.id) {
                 $0.state = .paused
                 $0.queued = true
             }
         }
-        var room = allowed - min(running.count, allowed)
-        let waiting = items.filter { $0.queued == true && $0.state == .paused }.sorted { ($0.added ?? .distantPast) < ($1.added ?? .distantPast) }
+        var room = open ? max(0, allowed - running.count) : 0
+        let waiting = items.filter { $0.inQueue && $0.state == .paused }.sorted { $0.order < $1.order }
+        var started = 0
         for item in waiting where room > 0 {
+            guard !stopping.contains(item.id) else { break }
             change(item.id) {
                 $0.queued = nil
+                $0.held = nil
+                $0.promoted = nil
                 $0.state = .running
             }
             begin(item)
             room -= 1
+            started += 1
         }
+        var next: [String: Int] = [:]
+        for (index, item) in waiting.dropFirst(started).enumerated() { next[item.id] = index + 1 }
+        if next != positions { positions = next }
     }
 
     var hoursOpen: Bool {
@@ -245,7 +295,6 @@ final class Downloads {
         pump()
         // 30nama's own subtitle when it has one; otherwise the one on the subtitle site that fits this copy.
         if let subtitle = file.subtitle { fetchSubtitle(subtitle, for: item) } else { findSubtitle(item.id, quietly: true) }
-        save()
     }
 
     /// Whether this file is already in the list. Its address carries a token that changes with
@@ -255,22 +304,38 @@ final class Downloads {
     }
 
     private func begin(_ item: DownloadItem) {
-        transfers.removeValue(forKey: item.id)?.stop()
         let id = item.id
         let transfer = Transfer(id: id, address: item.address, folder: Downloads.partsFolder,
-                                progress: { received, expected in
+                                progress: { [weak self] received, expected in
                                     Task { @MainActor [weak self] in self?.progressed(id, received: received, expected: expected) }
                                 },
-                                finished: { outcome in
+                                finished: { [weak self] outcome in
                                     Task { @MainActor [weak self] in self?.ended(id, outcome) }
                                 })
         transfers[id] = transfer
-        transfer.start()
+        transfer.start(connections: connections)
+    }
+
+    /// Wait for the old writer to close the partial file before allowing a fast resume.
+    private func stop(_ id: String) {
+        guard let transfer = transfers.removeValue(forKey: id) else { return }
+        rates[id] = nil
+        stopping.insert(id)
+        transfer.stop { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.stopping.remove(id)
+                if self.items.contains(where: { $0.id == id && $0.queued == true }), !self.queuePaused {
+                    self.pump()
+                }
+            }
+        }
     }
 
     func pause(_ id: String) {
-        transfers.removeValue(forKey: id)?.stop()
+        stop(id)
         change(id) {
+            $0.promoted = nil
             $0.state = .paused
             $0.held = nil
             $0.queued = nil
@@ -294,7 +359,7 @@ final class Downloads {
     /// Takes a download off the list. A finished file stays where it is unless `trashing` says
     /// it should go too; then it and its subtitles are moved to the Trash, where they can be had back.
     func remove(_ id: String, trashing: Bool = false) {
-        transfers.removeValue(forKey: id)?.stop()
+        stop(id)
         // Stopping writes its record once more; the folder is cleared after that.
         let folder = Downloads.partsFolder
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1) { Transfer.discard(id, in: folder) }
@@ -385,6 +450,7 @@ final class Downloads {
     private func progressed(_ id: String, received: Int64, expected: Int64) {
         // Only from a transfer still wanted: one stopped a moment ago may still have a word in flight.
         guard transfers[id] != nil else { return }
+        rates[id, default: DownloadRate()].record(received, at: ProcessInfo.processInfo.systemUptime)
         change(id) {
             $0.received = received
             if expected > 0 { $0.expected = expected }
@@ -393,6 +459,7 @@ final class Downloads {
 
     private func ended(_ id: String, _ outcome: Transfer.Outcome) {
         guard transfers.removeValue(forKey: id) != nil, let item = items.first(where: { $0.id == id }) else { return }
+        rates[id] = nil
         defer { pump() }
         switch outcome {
         case .done(let partial):
@@ -535,6 +602,19 @@ struct DownloadsView: View {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 22) {
                     header
+                    let pending = downloads.items.filter(\.inQueue).count
+                    if pending > 0 || downloads.queuePaused {
+                        HStack {
+                            Text("\(loc(downloads.queuePaused ? .queuePaused : .downloads)) · \(loc.num(pending))")
+                                .font(.app(14, .medium)).foregroundStyle(Theme.text2)
+                            Spacer()
+                            Button { downloads.toggleQueue() } label: {
+                                Label(loc(downloads.queuePaused ? .resumeQueue : .pauseQueue),
+                                      systemImage: downloads.queuePaused ? "play.fill" : "pause.fill")
+                            }
+                            .buttonStyle(GlassButtonStyle(height: 32))
+                        }
+                    }
                     if shown.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "arrow.down.circle").font(.system(size: 44, weight: .light)).foregroundStyle(Theme.text3)
@@ -767,8 +847,22 @@ private struct DownloadRow: View {
                 }
             }
             Spacer(minLength: 8)
-            Text(missing ? loc(.fileMissing) : status).font(.app(13, .medium)).foregroundStyle(item.state == .failed ? Theme.accent : Theme.text2).lineLimit(1)
-                .environment(\.layoutDirection, item.held == true || item.queued == true ? (loc.lang == .en ? .leftToRight : .rightToLeft) : .leftToRight)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(missing ? loc(.fileMissing) : status)
+                    .foregroundStyle(item.state == .failed ? Theme.accent : Theme.text2)
+                    .environment(\.layoutDirection, item.held == true || item.queued == true ? (loc.lang == .en ? .leftToRight : .rightToLeft) : .leftToRight)
+                if item.state == .running, let rate = downloads.rate(for: item.id), rate.bytesPerSecond > 0 {
+                    HStack(spacing: 6) {
+                        Text("\(ByteCountFormatter.string(fromByteCount: Int64(rate.bytesPerSecond), countStyle: .file))/s")
+                            .environment(\.layoutDirection, .leftToRight)
+                        if let left = rate.remaining(received: item.received, expected: item.expected) {
+                            Text("· \(loc.num(Fmt.clock(left))) \(loc(.remainingTime))")
+                        }
+                    }
+                    .foregroundStyle(Theme.text3)
+                }
+            }
+            .font(.app(13, .medium)).lineLimit(1)
             if asking {
                 HStack(spacing: 6) {
                     RowChoice(title: loc(.removeFromList)) { downloads.remove(item.id) }
@@ -782,6 +876,7 @@ private struct DownloadRow: View {
                 case .running:
                     RowButton(symbol: "pause.fill", help: loc(.pause)) { downloads.pause(item.id) }
                 case .paused where item.queued == true || item.held == true:
+                    RowButton(symbol: "arrow.up.to.line", help: loc(.downloadNext)) { downloads.promote(item.id) }
                     // Waiting already: the button takes it out of the line.
                     RowButton(symbol: "pause.fill", help: loc(.pause)) { downloads.pause(item.id) }
                 case .paused, .failed:
@@ -859,11 +954,17 @@ private struct DownloadRow: View {
         switch item.state {
         case .done: return item.expected > 0 ? size(item.expected) : ""
         case .failed: return loc(.downloadFailed)
-        case .paused where item.held == true || (item.queued == true && !downloads.hoursOpen): return loc(.waitingForHours)
-        case .paused where item.queued == true: return loc(.queued)
+        case .paused where item.inQueue && downloads.queuePaused: return loc(.queuePaused) + priority
+        case .paused where item.held == true || (item.queued == true && !downloads.hoursOpen): return loc(.waitingForHours) + priority
+        case .paused where item.queued == true: return loc(.queued) + priority
         case .running, .paused:
             return item.expected > 0 ? "\(size(item.received)) / \(size(item.expected))" : size(item.received)
         }
+    }
+
+    private var priority: String {
+        guard let position = downloads.positions[item.id] else { return "" }
+        return " · " + loc.num(position)
     }
 }
 
