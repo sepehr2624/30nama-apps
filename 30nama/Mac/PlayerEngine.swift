@@ -134,7 +134,8 @@ final class PlayerEngine {
         return found.filter { $0.to > $0.from }
     }
     private func sameTitle(_ i: Int) -> Bool {
-        i == index || items[i].sameStory(as: current, isSeries: post.isSeries)
+        let episodic = post.isSeries || current.episodeRaw != nil || items[i].episodeRaw != nil
+        return i == index || items[i].sameStory(as: current, isSeries: episodic)
     }
 
     var versions: [Int] { items.indices.filter { sameTitle($0) && !items[$0].qualities.isEmpty } }
@@ -147,6 +148,7 @@ final class PlayerEngine {
 
     func selectVersion(_ i: Int) {
         guard i != index, versions.contains(i) else { return }
+        seriesAudio?.remember(items[i].versionLanguage)
         start(i, at: currentPosition ?? time, useStream: true)
     }
 
@@ -232,6 +234,10 @@ final class PlayerEngine {
     /// a subtitle that runs late on one episode usually runs late on them all, and a film left half
     /// watched comes back to the same subtitle. The key keeps its old name, so what series kept stays.
     private var seriesKey: String { "series.\(post.id)" }
+
+    private var seriesAudio: SeriesAudio? {
+        post.isSeries || post.kind == .anime ? SeriesAudio(key: seriesKey) : nil
+    }
 
     /// A download file is cut differently from the stream, so it keeps its own subtitle timing beside the title's.
     private var fileKey: String? {
@@ -330,7 +336,10 @@ final class PlayerEngine {
         playback.onTracks = { [weak self, weak playback] found in
             guard let self, self.playback === playback, !self.closed else { return }
             self.tracks = found
-            self.audioTrack = found.first { !$0.subtitle && $0.selected }?.id
+            let current = found.first { !$0.subtitle && $0.selected }?.id
+            let preferred = self.seriesAudio?.preferred(in: found)
+            if let preferred, preferred != current { playback?.selectAudio(preferred) }
+            self.audioTrack = preferred ?? current
         }
         // The stream opened with a mix this Mac cannot decode: fall back to the stereo one.
         system?.onSilent = { [weak self] in
@@ -374,6 +383,15 @@ final class PlayerEngine {
         saveLocalPosition()
         finishedLocally = false
         index = i
+        // A service can also publish explicitly named dubs as separate files.
+        var useVersion = useStream
+        if !useStream, let preferred = seriesAudio?.language {
+            let choices = versions
+            if choices.count > 1, let match = choices.first(where: { items[$0].versionLanguage == preferred }) {
+                if current.versionLanguage != preferred { index = match }
+                useVersion = true
+            }
+        }
         reportedTime = 0
         markedWatched = false
         guard let quality = current.quality(preferAdaptive: app.settings.preferAdaptive, screenLines: PlayerEngine.screenLines, cap: app.settings.qualityCap) else {
@@ -397,7 +415,7 @@ final class PlayerEngine {
         playingDirect = false
         direct = nil
         restoreTiming()
-        if !useStream, app.settings.maxQuality, current.token != PlayerEngine.localToken {
+        if !useVersion, app.settings.maxQuality, current.token != PlayerEngine.localToken {
             if downloads == nil { askForDownloads(then: quality, at: from) } else { playDirect(or: quality, at: from) }
         } else {
             load(quality, at: from)
@@ -520,7 +538,7 @@ final class PlayerEngine {
     }
 
     private func begin(_ url: URL, at position: Double?) {
-        playback.load(url, at: position)
+        playback.load(url, at: position, audioLanguage: seriesAudio?.language)
         playback.setSpeed(speed, playing: false)
         playing = true
         playback.play()
@@ -849,7 +867,8 @@ final class PlayerEngine {
     }
 
     func selectAudioTrack(_ id: Int) {
-        guard tracks.contains(where: { !$0.subtitle && $0.id == id }) else { return }
+        guard let track = tracks.first(where: { !$0.subtitle && $0.id == id }) else { return }
+        seriesAudio?.remember(track.language)
         playback.selectAudio(id)
         audioTrack = id
     }

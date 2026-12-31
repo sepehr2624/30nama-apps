@@ -3,13 +3,6 @@ import AVKit
 import Libmpv
 import CoreImage
 
-struct PlaybackTrack: Identifiable, Hashable {
-    let id: Int
-    let subtitle: Bool
-    let name: String
-    var selected = false
-}
-
 /// What decodes a file, draws its picture and plays its sound. The player above it (the queue of
 /// episodes, subtitles, the skip offers, the controls) is the same whichever of these is at work.
 ///
@@ -36,7 +29,7 @@ protocol Playback: AnyObject {
     /// Width over height of the picture as it is shown; zero until that is known.
     var aspect: Double { get }
 
-    func load(_ url: URL, at position: Double?)
+    func load(_ url: URL, at position: Double?, audioLanguage: String?)
     func play()
     func pause()
     func seek(to seconds: Double)
@@ -104,7 +97,9 @@ final class SystemPlayback: Playback {
         return output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
     }
 
-    func load(_ url: URL, at position: Double?) {
+    func load(_ url: URL, at position: Double?, audioLanguage: String?) {
+        let criteria = audioLanguage.map { AVPlayerMediaSelectionCriteria(preferredLanguages: [$0], preferredMediaCharacteristics: nil) }
+        player.setMediaSelectionCriteria(criteria, forMediaCharacteristic: .audible)
         audioGroup = nil
         audioOptions = []
         audioTracks = []
@@ -157,7 +152,10 @@ final class SystemPlayback: Playback {
             let chosen = options.firstIndex { $0 == current }
             if chosen == nil { item.select(first, in: group) }
             onTracks?(options.enumerated().map { index, option in
-                PlaybackTrack(id: index, subtitle: false, name: option.displayName, selected: index == (chosen ?? 0))
+                PlaybackTrack(id: index, subtitle: false, name: option.displayName,
+                              selected: index == (chosen ?? 0),
+                              language: SeriesAudio.code(option.extendedLanguageTag ?? option.locale?.identifier,
+                                                         label: option.displayName))
             })
         } else {
             let tracks = item.tracks.filter { $0.assetTrack?.mediaType == .audio }
@@ -168,7 +166,8 @@ final class SystemPlayback: Playback {
             for (index, track) in tracks.enumerated() {
                 let language = try? await track.assetTrack?.load(.languageCode)
                 let name = language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? language
-                choices.append(PlaybackTrack(id: index, subtitle: false, name: name ?? "\(index + 1)", selected: track.isEnabled))
+                choices.append(PlaybackTrack(id: index, subtitle: false, name: name ?? "\(index + 1)", selected: track.isEnabled,
+                                             language: SeriesAudio.code(language)))
             }
             guard player.currentItem === item else { return }
             onTracks?(choices)
@@ -589,11 +588,14 @@ final class MPVPlayback: Playback {
         return (0..<Int(count)).compactMap { index in
             let base = "track-list/\(index)/"
             guard let kind = text(base + "type"), kind == "audio" || kind == "sub", let id = text(base + "id").flatMap(Int.init) else { return nil }
-            let language = text(base + "lang").map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 }
-            let parts = [language, text(base + "title"), text(base + "codec")?.uppercased()].compactMap { $0 }
+            let tag = text(base + "lang")
+            let title = text(base + "title")
+            let language = tag.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 }
+            let parts = [language, title, text(base + "codec")?.uppercased()].compactMap { $0 }
             return PlaybackTrack(id: id, subtitle: kind == "sub",
                                  name: parts.isEmpty ? "\(id)" : parts.joined(separator: " · "),
-                                 selected: text(base + "selected") == "yes")
+                                 selected: text(base + "selected") == "yes",
+                                 language: SeriesAudio.code(tag, label: title))
         }
     }
 
@@ -622,14 +624,18 @@ final class MPVPlayback: Playback {
     var aspect: Double { link["video-params/aspect"] }
 
 
-    func load(_ url: URL, at position: Double?) {
+    func load(_ url: URL, at position: Double?, audioLanguage: String?) {
         guard mpv != nil else {
             onFail?()
             return
         }
         link.forget()
         var words = ["loadfile", url.isFileURL ? url.path : url.absoluteString, "replace", "-1"]
-        if let position, position > 0 { words.append("start=\(Int(position))") }
+        // Scope selection to the new file. The previous aid can point at a different language.
+        var options = ["aid=auto"]
+        if let audioLanguage { options.append("alang=\(audioLanguage)") }
+        if let position, position > 0 { options.append("start=\(Int(position))") }
+        words.append(options.joined(separator: ","))
         command(words)
     }
 
