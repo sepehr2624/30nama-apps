@@ -9,6 +9,7 @@ struct WatchProvidersView: View {
     @AppStorage(TMDBRegion.preference) private var region = TMDBRegion.us
     @State private var availability: WatchAvailability?
     @State private var failed = false
+    @State private var missing = false
     @State private var attempt = 0
 
     private var sample: Bool {
@@ -39,6 +40,8 @@ struct WatchProvidersView: View {
                     Spacer()
                     Button(loc(.settings)) { nav.go(.settings) }.buttonStyle(GlassButtonStyle(height: 32))
                 }
+            } else if missing {
+                Text(loc(.watchNotFound)).foregroundStyle(Theme.text2)
             } else if let availability {
                 countryDetails(availability[region])
             } else if failed {
@@ -92,6 +95,8 @@ struct WatchProvidersView: View {
 
     private func load() async {
         failed = false
+        missing = false
+        availability = nil
         #if DEBUG
         if sample {
             availability = WatchAvailability(JSON(["results": [
@@ -102,8 +107,11 @@ struct WatchProvidersView: View {
         }
         #endif
         guard let key = TMDBStore.key else { return }
-        guard !app.inIran, let id = await TMDBStore.shared.info(for: post, lang: loc.lang)?.tmdbID else {
-            failed = true
+        guard !app.inIran else { failed = true; return }
+        guard let id = await TMDBStore.shared.info(for: post, lang: loc.lang)?.tmdbID else {
+            guard !Task.isCancelled else { return }
+            missing = TMDBStore.titleMissing(post)
+            failed = !missing
             return
         }
         guard !Task.isCancelled else { return }

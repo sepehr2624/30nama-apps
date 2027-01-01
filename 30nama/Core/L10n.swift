@@ -30,6 +30,7 @@ enum S: String, CaseIterable {
     case subtitleAppearance, audioLanguage, audioFormat, singleAudio, audioVersion, audioAuto
     case audio, audioStereo, audioSurround, audioOriginal
     case speed, subtitleTiming, subtitleFile, pictureInPicture, alwaysOnTop, fullScreen, reset
+    case waitingForFolder, partialMismatch, watchNotFound
     case manualUpdates, folderUnavailable, pendingMove, secureSaveFailed, offlineLibrary
     case effects, effectsAuto, effectsFull, effectsLight
     case resourceMode, resourceAuto, batterySaver, balanced, highPerformance, artworkBudget
@@ -213,6 +214,8 @@ struct Loc: Equatable {
         .cancel: "Cancel",
         .titleUpdates: "What changed",
         .manualUpdates: "Manual updates only",
+        .waitingForFolder: "Waiting for download folder", .partialMismatch: "Cannot safely resume this file. Partial data kept.",
+        .watchNotFound: "Title not found on TMDB.",
         .folderUnavailable: "Download folder unavailable. Reconnect the drive or choose another folder.",
         .pendingMove: "File received. Retry saving it.",
         .secureSaveFailed: "Could not save this information on this device.",
@@ -345,6 +348,8 @@ struct Loc: Equatable {
         .cancel: "انصراف",
         .titleUpdates: "تغییرات این عنوان",
         .manualUpdates: "به‌روزرسانی دستی",
+        .waitingForFolder: "منتظر اتصال پوشهٔ دانلود", .partialMismatch: "ادامهٔ این فایل ممکن نیست. بخش‌های قبلی حفظ شدند.",
+        .watchNotFound: "این عنوان در TMDB پیدا نشد.",
         .folderUnavailable: "پوشهٔ دانلود در دسترس نیست. دیسک را وصل کنید یا پوشهٔ دیگری انتخاب کنید.",
         .pendingMove: "دریافت کامل شد. ذخیره را دوباره امتحان کنید.",
         .secureSaveFailed: "ذخیرهٔ این اطلاعات روی دستگاه ممکن نشد.",
@@ -477,6 +482,8 @@ struct Loc: Equatable {
         .cancel: "إلغاء",
         .titleUpdates: "ما الذي تغيّر",
         .manualUpdates: "تحديث يدوي فقط",
+        .waitingForFolder: "بانتظار مجلد التنزيل", .partialMismatch: "تعذّر الاستئناف بأمان. تم الاحتفاظ بالأجزاء السابقة.",
+        .watchNotFound: "لم يتم العثور على العنوان في TMDB.",
         .folderUnavailable: "مجلد التنزيل غير متاح. أعد توصيل القرص أو اختر مجلدًا آخر.",
         .pendingMove: "اكتمل التنزيل. أعد محاولة الحفظ.",
         .secureSaveFailed: "تعذر حفظ هذه المعلومات على الجهاز.",

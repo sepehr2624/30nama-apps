@@ -92,22 +92,16 @@ final class TMDBStore {
         case nil:
             break
         }
-        var id: Int?
-        if let imdb = post.imdbID, let found = await json(TMDB.findRequest(imdbID: imdb, key: key)) {
-            id = TMDB.id(inFind: found, isSeries: post.isSeries)
+        let id: Int
+        switch await TMDB.lookup(post, key: key, fetch: json) {
+        case .found(let match): id = match
+        case .missing:
+            TMDBStore.store(post, nil)
+            return nil
+        case .failed: return nil
         }
-        let name = post.titleEnglish ?? post.title(.en)
-        if id == nil, let found = await json(TMDB.searchRequest(title: name, year: post.year, isSeries: post.isSeries, key: key)) {
-            id = TMDB.best(inSearch: found, title: name, year: post.year)
-        }
-        // 30nama's year is sometimes TMDB's off by one: once more without it, the nearest still first.
-        if id == nil, post.year != nil, let found = await json(TMDB.searchRequest(title: name, year: nil, isSeries: post.isSeries, key: key)) {
-            id = TMDB.best(inSearch: found, title: name, year: post.year)
-        }
-        // Asked and not found (TMDB answered): kept as a miss for a day.
-        if id == nil, Date() >= quietUntil { TMDBStore.store(post, nil) }
-        // A failed look is tried again next time the title is opened.
-        guard let id, let details = await json(TMDB.detailsRequest(id: id, isSeries: post.isSeries, key: key)) else { return nil }
+        guard let details = await json(TMDB.detailsRequest(id: id, isSeries: post.isSeries, key: key)),
+              details["id"].int == id else { return nil }
         TMDBStore.store(post, details)
         let info = TMDB.info(in: details, lang: lang)
         known[post.id] = info
@@ -263,7 +257,12 @@ final class TMDBStore {
         return url
     }()
 
-    /// The answer kept on disk while fresh: a week for one found, a day for a miss.
+    static func titleMissing(_ post: Post) -> Bool {
+        if case .missed = stored(post) { return true }
+        return false
+    }
+
+    /// A week for one found, a day for a confirmed miss.
     private static func stored(_ post: Post) -> Stored? {
         let file = folder.appendingPathComponent("\(post.id).json")
         guard let data = try? Data(contentsOf: file),

@@ -21,6 +21,7 @@ struct DownloadItem: Identifiable, Codable, Equatable {
     var path: String?
     /// The bytes are complete. A failed move can be retried without a new request.
     var pendingMove: Bool?
+    var incompatiblePartial: Bool?
     /// Paused by the download hours, to go on by itself when they come round.
     var held: Bool?
     /// Waiting for its turn: only so many files come in at once (Settings), the oldest first.
@@ -108,6 +109,7 @@ final class Downloads {
     @ObservationIgnored private var boundary: Timer?
     @ObservationIgnored private var stopping: Set<String> = []
     @ObservationIgnored private var rates: [String: DownloadRate] = [:]
+    private(set) var waitingForFolder = false
     private(set) var queuePaused = UserDefaults.standard.bool(forKey: "downloadQueuePaused")
 
     func rate(for id: String) -> DownloadRate? { rates[id] }
@@ -192,12 +194,16 @@ final class Downloads {
         applyRules()
     }
 
-    /// No timer for empty, manually paused or unrestricted queues.
+    /// Only wake for download hours or an unavailable destination.
     private func scheduleBoundary() {
         boundary?.invalidate()
         boundary = nil
-        guard !queuePaused, let settings = app?.settings, items.contains(where: \.inQueue),
-              let next = DownloadHours.nextChange(from: settings.downloadFrom, to: settings.downloadTo, after: Date()) else { return }
+        guard !queuePaused, let settings = app?.settings, items.contains(where: \.inQueue) else { return }
+        // A folder can reappear without a mount event, e.g. when its permissions change.
+        let now = Date()
+        var deadline = DownloadHours.nextChange(from: settings.downloadFrom, to: settings.downloadTo, after: now)
+        if waitingForFolder { deadline = min(deadline ?? .distantFuture, now.addingTimeInterval(30)) }
+        guard let next = deadline else { return }
         let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
             Task { @MainActor in self?.applyRules() }
         }
@@ -245,8 +251,10 @@ final class Downloads {
                 $0.queued = true
             }
         }
-        var room = open ? max(0, allowed - running.count) : 0
         let waiting = items.filter { $0.inQueue && $0.state == .paused }.sorted { $0.order < $1.order }
+        // Check the destination once, before consuming a turn or clearing a promotion.
+        waitingForFolder = open && !waiting.isEmpty && !LocalMedia.available(folder)
+        var room = open && !waitingForFolder ? max(0, allowed - running.count) : 0
         var started = 0
         for item in waiting where room > 0 {
             guard !stopping.contains(item.id) else { break }
@@ -280,6 +288,22 @@ final class Downloads {
         var parts: [String] = []
         if let season = file.season, let episode = file.episode { parts.append(loc.episodeTag(season: season, episode: episode)) }
         parts.append(file.summary)
+        // A renewed URL has a new token. Keep the UUID that owns the part file and segment map.
+        if let old = items.first(where: {
+            $0.state == .failed && $0.pendingMove != true && $0.fileName == file.fileName &&
+            $0.postID == post.id && $0.season == file.season && $0.episode == file.episode &&
+            ($0.quality == nil || $0.quality == file.summary)
+        }) {
+            if !MacSecrets.write(file.url.absoluteString, account: "download." + old.id) {
+                app.showToast(loc(.secureSaveFailed))
+            }
+            change(old.id) {
+                $0.address = file.url
+                $0.incompatiblePartial = nil
+            }
+            resume(old.id)
+            return
+        }
         var item = DownloadItem(id: UUID().uuidString, title: post.title(loc.lang), detail: parts.joined(separator: " · "),
                                 fileName: file.fileName, address: file.url, state: .running)
         item.postID = post.id
@@ -293,13 +317,9 @@ final class Downloads {
         item.blurhash = post.poster.blurhash
         item.added = Date()
         item.subtitlePage = post.subtitlePages.first { $0.persian && ($0.season == nil || $0.season == file.season) }?.link
-        for old in items where old.fileName == file.fileName {
-            MacSecrets.write(nil, account: "download." + old.id)
-        }
         if !MacSecrets.write(file.url.absoluteString, account: "download." + item.id) {
             app.showToast(loc(.secureSaveFailed))
         }
-        items.removeAll { $0.fileName == file.fileName }
         item.state = .paused
         item.queued = true
         items.insert(item, at: 0)
@@ -316,11 +336,6 @@ final class Downloads {
 
     private func begin(_ item: DownloadItem) -> Bool {
         let id = item.id
-        guard LocalMedia.available(folder) else {
-            change(id) { $0.state = .failed }
-            if let app { app.showToast(app.loc(.folderUnavailable)) }
-            return false
-        }
         guard let address = item.address ?? MacSecrets.read("download." + id).flatMap(URL.init(string:)) else {
             change(id) { $0.state = .failed }
             return false
@@ -493,6 +508,12 @@ final class Downloads {
             save()
             MacSecrets.write(nil, account: "download." + id)
             deliver(item, partial: partial)
+        case .incompatible:
+            change(id) {
+                $0.state = .failed
+                $0.incompatiblePartial = true
+            }
+            if let app { app.showToast(app.loc(.partialMismatch)) }
         case .failed:
             change(id) { $0.state = .failed }
             if let app { app.showToast(app.loc(.downloadFailed)) }
@@ -1001,9 +1022,11 @@ private struct DownloadRow: View {
         if downloads.delivering.contains(item.id) { return loc(.loading) }
         switch item.state {
         case .done: return item.expected > 0 ? size(item.expected) : ""
+        case .failed where item.incompatiblePartial == true: return loc(.partialMismatch)
         case .failed: return loc(item.pendingMove == true ? .pendingMove : .downloadFailed)
         case .paused where item.inQueue && downloads.queuePaused: return loc(.queuePaused) + priority
         case .paused where item.held == true || (item.queued == true && !downloads.hoursOpen): return loc(.waitingForHours) + priority
+        case .paused where item.queued == true && downloads.waitingForFolder: return loc(.waitingForFolder) + priority
         case .paused where item.queued == true: return loc(.queued) + priority
         case .running, .paused:
             return item.expected > 0 ? "\(size(item.received)) / \(size(item.expected))" : size(item.received)

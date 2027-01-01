@@ -57,6 +57,7 @@ enum DebugLaunch {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? -1
                 let seconds = Date().timeIntervalSince(started)
                 write(String(format: "done: %lld bytes in %.1f s, %.1f MB/s on average", size, seconds, Double(size) / seconds / 1_048_576))
+            case .incompatible: write("incompatible partial file")
             case .failed(let why):
                 write("failed: \(why)")
             }

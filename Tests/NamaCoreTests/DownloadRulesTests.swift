@@ -2,6 +2,24 @@ import XCTest
 @testable import NamaCore
 
 final class DownloadRulesTests: XCTestCase {
+    func testRangesAndValidators() throws {
+        let range = try XCTUnwrap(DownloadRange("bytes 256-1023/1024"))
+        XCTAssertEqual(range.first, 256)
+        XCTAssertEqual(range.last, 1023)
+        XCTAssertEqual(range.total, 1024)
+        for value in ["bytes */1024", "bytes 5-3/10", "bytes 0-10/10", "bits 0-0/10", "bytes 0-0/*", ""] {
+            XCTAssertNil(DownloadRange(value))
+        }
+        func validator(_ tag: String) -> String? {
+            let url = URL(string: "https://example.com/file")!
+            let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil,
+                                           headerFields: ["ETag": tag, "Last-Modified": "Wed, 08 Jan 2025 12:00:00 GMT"])!
+            return DownloadRange.validator(response)
+        }
+        XCTAssertEqual(validator(#""version""#), #""version""#)
+        XCTAssertEqual(validator(#"W/"weak""#), "Wed, 08 Jan 2025 12:00:00 GMT")
+    }
+
     func testPromotionsDoNotReorderOrdinaryEpisodes() {
         let date = Date(timeIntervalSince1970: 1_000)
         let first = DownloadOrder(added: date, promoted: nil)

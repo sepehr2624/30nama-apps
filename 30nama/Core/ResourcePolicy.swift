@@ -47,7 +47,8 @@ struct ResourcePolicy: Equatable {
         allowsBackgroundVideo = !saving && !balanced
         previewFrames = saving ? 0 : min(balanced ? 12 : 40, tier * 12)
         parallelDownloads = saving || mobile ? 1 : min(balanced ? 2 : 3, tier)
-        connections = saving ? 1 : (balanced || tier == 1 ? 2 : 4)
+        // Ranges write straight to disk. Pressure and power, not installed RAM, constrain them.
+        connections = saving ? 1 : (balanced ? 2 : 4)
     }
 
     /// Zero means automatic. Keep an existing manual choice intact.

@@ -10,7 +10,7 @@ final class ResourcePolicyTests: XCTestCase {
             let policy = ResourcePolicy(memoryBytes: UInt64(ram) * gib)
             XCTAssertEqual(policy.artworkMiB, budget)
             XCTAssertEqual(policy.parallelDownloads, downloads)
-            XCTAssertEqual(policy.connectionLimit(playing: false), ram < 16 ? 2 : 4)
+            XCTAssertEqual(policy.connectionLimit(playing: false), 4)
             XCTAssertEqual(policy.connectionLimit(playing: true), 1)
             XCTAssertLessThanOrEqual(policy.previewFrames, 40)
         }
@@ -18,6 +18,7 @@ final class ResourcePolicyTests: XCTestCase {
 
     func testUnpluggedAndCharging() {
         let mobile = ResourcePolicy(memoryBytes: 32 * gib, onBattery: true, batteryPercent: 21)
+        XCTAssertEqual(mobile.connectionLimit(playing: false), 2)
         XCTAssertFalse(mobile.allowsMotion)
         XCTAssertFalse(mobile.allowsBackgroundVideo)
         XCTAssertEqual(mobile.previewFrames, 12)
@@ -51,6 +52,7 @@ final class ResourcePolicyTests: XCTestCase {
         XCTAssertEqual(saver.artworkMiB, 32)
         XCTAssertEqual(saver.downloadLimit(manual: 5, playing: true), 5)
         let balanced = ResourcePolicy(memoryBytes: 32 * gib, mode: .balanced)
+        XCTAssertEqual(balanced.connectionLimit(playing: false), 2)
         XCTAssertEqual(balanced.artworkMiB, 128)
         XCTAssertFalse(balanced.allowsBackgroundVideo)
         let performance = ResourcePolicy(memoryBytes: 32 * gib, mode: .performance, onBattery: true)

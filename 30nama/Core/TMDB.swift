@@ -56,6 +56,35 @@ enum TMDB {
         return scored.max { $0.score < $1.score }?.id
     }
 
+    enum Lookup: Equatable {
+        case found(Int), missing, failed
+    }
+
+    /// Only a complete set of successful lookups can establish a cacheable miss.
+    static func lookup(_ post: Post, key: String, fetch: (URLRequest) async -> JSON?) async -> Lookup {
+        var incomplete = false
+        if let imdb = post.imdbID {
+            let result = await fetch(findRequest(imdbID: imdb, key: key))
+            if let result, case .array = result[post.isSeries ? "tv_results" : "movie_results"] {
+                if let id = id(inFind: result, isSeries: post.isSeries) { return .found(id) }
+            } else {
+                incomplete = true
+            }
+        }
+        let title = post.titleEnglish ?? post.title(.en)
+        let years: [Int?] = post.year == nil ? [nil] : [post.year, nil]
+        for year in years {
+            guard !Task.isCancelled else { return .failed }
+            let request = searchRequest(title: title, year: year, isSeries: post.isSeries, key: key)
+            guard let result = await fetch(request), case .array = result["results"] else {
+                incomplete = true
+                continue
+            }
+            if let id = best(inSearch: result, title: title, year: post.year) { return .found(id) }
+        }
+        return incomplete || Task.isCancelled ? .failed : .missing
+    }
+
     /// Everything a title page shows, in one request.
     static func detailsRequest(id: Int, isSeries: Bool, key: String) -> URLRequest {
         let credits = isSeries ? "aggregate_credits" : "credits"

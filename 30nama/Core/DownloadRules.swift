@@ -112,3 +112,29 @@ final class RateLimit: @unchecked Sendable {
         }
     }
 }
+
+/// Ranges must refer to the same representation before any bytes go into the partial file.
+struct DownloadRange: Equatable {
+    let first: Int64
+    let last: Int64
+    let total: Int64
+
+    init?(_ header: String?) {
+        guard let header, header.lowercased().hasPrefix("bytes ") else { return nil }
+        let parts = header.dropFirst(6).split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, let total = Int64(parts[1]) else { return nil }
+        let limits = parts[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard limits.count == 2, let first = Int64(limits[0]), let last = Int64(limits[1]),
+              first >= 0, first <= last, last < total else { return nil }
+        self.first = first
+        self.last = last
+        self.total = total
+    }
+
+    static func validator(_ response: HTTPURLResponse) -> String? {
+        if let tag = response.value(forHTTPHeaderField: "ETag"), tag.hasPrefix("\""), tag.hasSuffix("\"") {
+            return tag
+        }
+        return response.value(forHTTPHeaderField: "Last-Modified")
+    }
+}

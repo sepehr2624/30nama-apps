@@ -32,6 +32,13 @@ struct NamaMacApp: App {
                 .onChange(of: downloads.effectiveLimit) { _, _ in
                     if app.settings.downloadsAtOnce == 0 { downloads.applyRules() }
                 }
+                .onChange(of: app.settings.downloadFolder) { _, _ in downloads.applyRules() }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+                    downloads.applyRules()
+                }
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+                    downloads.applyRules()
+                }
                 .onChange(of: downloads.connections) { _, _ in downloads.updateConnections() }
                 .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in downloads.applyRules() }
                 .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in downloads.applyRules() }

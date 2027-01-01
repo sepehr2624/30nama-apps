@@ -5,6 +5,18 @@ struct TransferRecord: Codable {
     var size: Int64
     var splittable: Bool
     var segments: [SegmentState]
+    var validator: String?
+
+    func usable(length: Int64) -> Bool {
+        guard size > 0, length <= size else { return false }
+        var next: Int64 = 0
+        for segment in segments {
+            guard segment.start == next, segment.start <= segment.pos, segment.pos <= segment.end,
+                  segment.end > segment.start, segment.pos == segment.start || segment.pos <= length else { return false }
+            next = segment.end
+        }
+        return next == size
+    }
 }
 
 /// One file fetched over up to four connections at once, into a partial file that is handed over
@@ -24,6 +36,7 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         case done(URL)
         /// What went wrong. What arrived stays, for a later run to go on from.
         case failed(String)
+        case incompatible
     }
 
     /// The speed limit every transfer shares.
@@ -70,6 +83,9 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private var workers: [Int: Worker] = [:]
     private var probe: URLSessionDataTask?
     private var probeAttempt = 0
+    private var validator: String?
+    private var sample: (offset: Int64, bytes: Data)?
+    private var checkedBytes = 0
     private var stopped = false
     private var over = false
     private var lastReport = Date.distantPast
@@ -118,12 +134,39 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
             try? FileManager.default.createDirectory(at: part.deletingLastPathComponent(), withIntermediateDirectories: true)
             // Going on from an earlier run, if its record and its file are both still here.
             if let data = try? Data(contentsOf: recordFile), let record = try? JSONDecoder().decode(TransferRecord.self, from: data),
-               FileManager.default.fileExists(atPath: part.path), let handle = try? FileHandle(forWritingTo: part) {
+               FileManager.default.fileExists(atPath: part.path) {
+                guard let handle = try? FileHandle(forUpdating: part) else {
+                    end(.failed("cannot open partial file"))
+                    return
+                }
                 file = handle
+                guard let length = try? handle.seekToEnd(), length <= Int64.max, record.usable(length: Int64(length)) else {
+                    end(.incompatible)
+                    return
+                }
                 size = record.size
+                validator = record.validator
                 map = SegmentMap(record.segments, splittable: record.splittable)
                 report(force: true)
-                fill()
+                // Older records and servers without a validator need a small overlap check.
+                if validator == nil, map?.isComplete != true,
+                   let segment = record.segments.first(where: { $0.downloaded > 0 }) {
+                    let count = Int(min(16_384, segment.downloaded))
+                    let offset = segment.pos - Int64(count)
+                    do {
+                        try handle.seek(toOffset: UInt64(offset))
+                        guard let data = try handle.read(upToCount: count), data.count == count else {
+                            end(.incompatible)
+                            return
+                        }
+                        sample = (offset, data)
+                        ask()
+                    } catch {
+                        end(.failed("cannot read partial file"))
+                    }
+                } else {
+                    fill()
+                }
             } else {
                 Transfer.discard(id, in: part.deletingLastPathComponent())
                 ask()
@@ -150,17 +193,23 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     private func ask() {
         var request = URLRequest(url: address)
-        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        let range = sample.map { "bytes=\($0.offset)-\($0.offset + Int64($0.bytes.count) - 1)" } ?? "bytes=0-0"
+        request.setValue(range, forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         let task = session.dataTask(with: request)
         probe = task
         task.resume()
     }
 
     private func learned(from response: HTTPURLResponse) {
-        // "bytes 0-0/1234567": the server sends parts, and this is the size.
-        let whole = (response.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last).flatMap { Int64($0) }
-        let splittable = response.statusCode == 206 && whole != nil
-        size = whole ?? (response.expectedContentLength > 0 ? response.expectedContentLength : Int64.max)
+        let range = DownloadRange(response.value(forHTTPHeaderField: "Content-Range"))
+        let splittable = response.statusCode == 206
+        guard response.statusCode == 200 || (splittable && range?.first == 0) else {
+            end(.failed("invalid range probe"))
+            return
+        }
+        validator = DownloadRange.validator(response)
+        size = range?.total ?? (response.expectedContentLength > 0 ? response.expectedContentLength : Int64.max)
         guard FileManager.default.createFile(atPath: part.path, contents: nil), let handle = try? FileHandle(forWritingTo: part) else {
             end(.failed("cannot write \(part.path)"))
             return
@@ -185,7 +234,7 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     /// Puts every free connection to work, up to the most allowed.
     private func fill() {
-        guard !stopped, let map else { return }
+        guard !stopped, sample == nil, let map else { return }
         while workers.count + waiting < min(cap, preferredConnections), let segment = map.nextWork() {
             launch(Worker(segment))
         }
@@ -195,7 +244,9 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private func launch(_ worker: Worker) {
         guard !stopped else { return }
         var request = URLRequest(url: address)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if map?.splittable == true || worker.segment.pos > 0 {
+            if let validator { request.setValue(validator, forHTTPHeaderField: "If-Range") }
             // Open-ended: the stretch's end can move closer while it is coming, when another
             // connection takes over its second half; this connection is cut when it gets there.
             request.setValue("bytes=\(worker.segment.pos)-", forHTTPHeaderField: "Range")
@@ -208,32 +259,59 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard !stopped, let http = response as? HTTPURLResponse else {
+            completionHandler(.cancel)
+            return
+        }
+        let status = http.statusCode
         if dataTask === probe {
+            if let sample, status < 400 {
+                guard status == 206, let range = DownloadRange(http.value(forHTTPHeaderField: "Content-Range")),
+                      range.first == sample.offset, range.last == sample.offset + Int64(sample.bytes.count) - 1,
+                      range.total == size else {
+                    completionHandler(.cancel)
+                    end(.incompatible)
+                    return
+                }
+                checkedBytes = 0
+                completionHandler(.allow)
+                return
+            }
             completionHandler(.cancel)
             probe = nil
-            if let http = response as? HTTPURLResponse, status < 400 {
-                learned(from: http)
-            } else {
-                retryProbe(status: status, response: response)
-            }
+            if status < 400 { learned(from: http) } else { retryProbe(status: status, response: response) }
             return
         }
         guard let worker = workers[dataTask.taskIdentifier] else {
             completionHandler(.cancel)
             return
         }
-        // A whole file sent for a request from the middle would be written in the wrong place.
-        if status == 200, worker.segment.pos > 0 {
-            completionHandler(.cancel)
-            end(.failed("the server sent the whole file for a part of it"))
-            return
+        if status < 400 {
+            let range = DownloadRange(http.value(forHTTPHeaderField: "Content-Range"))
+            let ranged = map?.splittable == true || worker.segment.pos > 0
+            let matches = status == 206 && range?.first == worker.segment.pos && range?.total == size
+            let changed = validator != nil && validator != DownloadRange.validator(http)
+            guard !changed, ranged ? matches : status == 200 else {
+                completionHandler(.cancel)
+                end(.incompatible)
+                return
+            }
         }
         completionHandler(status < 400 ? .allow : .cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !stopped, let worker = workers[dataTask.taskIdentifier], let file else { return }
+        guard !stopped else { return }
+        if dataTask === probe, let sample {
+            let endIndex = checkedBytes + data.count
+            guard endIndex <= sample.bytes.count, sample.bytes[checkedBytes..<endIndex].elementsEqual(data) else {
+                end(.incompatible)
+                return
+            }
+            checkedBytes = endIndex
+            return
+        }
+        guard let worker = workers[dataTask.taskIdentifier], let file else { return }
         let written: Int
         do {
             written = try worker.segment.write(data) { offset, bytes in
@@ -272,6 +350,12 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         // The first question went unanswered (an answer would have set the probe aside).
         if task === probe {
             probe = nil
+            if let sample, error == nil, checkedBytes == sample.bytes.count, let http = task.response as? HTTPURLResponse {
+                self.sample = nil
+                validator = DownloadRange.validator(http)
+                fill()
+                return
+            }
             retryProbe(status: 0, response: nil)
             return
         }
@@ -375,7 +459,7 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     private func save() {
         guard let map else { return }
-        let record = TransferRecord(size: size, splittable: map.splittable, segments: map.snapshot())
+        let record = TransferRecord(size: size, splittable: map.splittable, segments: map.snapshot(), validator: validator)
         if let data = try? JSONEncoder().encode(record) { try? data.write(to: recordFile, options: .atomic) }
         lastSave = Date()
     }

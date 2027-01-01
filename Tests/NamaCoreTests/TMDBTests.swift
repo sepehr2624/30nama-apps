@@ -2,6 +2,26 @@ import XCTest
 @testable import NamaCore
 
 final class TMDBTests: XCTestCase {
+    func testConfirmedMissRequiresSuccessfulAnswers() async throws {
+        let post = try XCTUnwrap(Post(JSON(["id": 71, "title": ["english": "Sample"], "info": ["year": 2025]] as [String: Any])))
+        let empty = JSON(["results": []])
+        let missing = await TMDB.lookup(post, key: "test") { _ in empty }
+        XCTAssertEqual(missing, .missing)
+        let broken = await TMDB.lookup(post, key: "test") { _ in JSON(["success": false]) }
+        XCTAssertEqual(broken, .failed)
+        let offline = await TMDB.lookup(post, key: "test") { _ in nil }
+        XCTAssertEqual(offline, .failed)
+        let partial = await TMDB.lookup(post, key: "test") { request in
+            request.url?.query?.contains("year=") == true ? nil : empty
+        }
+        XCTAssertEqual(partial, .failed)
+        let recovered = await TMDB.lookup(post, key: "test") { request in
+            if request.url?.query?.contains("year=") == true { return empty }
+            return JSON(["results": [["id": 78, "title": "Sample"] as [String: Any]]])
+        }
+        XCTAssertEqual(recovered, .found(78))
+    }
+
     func testKeysOfBothKinds() {
         let bearer = TMDB.findRequest(imdbID: "tt1", key: "eyJhbGciOi")
         XCTAssertEqual(bearer.value(forHTTPHeaderField: "Authorization"), "Bearer eyJhbGciOi")
