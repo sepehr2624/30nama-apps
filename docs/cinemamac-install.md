@@ -2,14 +2,18 @@
 
 # نصب CinemaMac روی مک
 
-نسخهٔ ۲.۰.۸، ساخت ۱۷، برای <span dir="ltr">macOS 14</span> و بالاتر است. از منوی اپل  گزینهٔ <span dir="ltr">About This Mac</span> را انتخاب کنید. اگر مقابل «تراشه» (Chip) نامی مثل M1 یا M5 می‌بینید، فایل اول را بگیرید. اگر مقابل «پردازنده» (Processor) نام Intel را می‌بینید، فایل دوم را بگیرید.
+نسخهٔ ۲٫۰٫۹، ساخت ۲۰، برای <span dir="ltr">macOS 14</span> و بالاتر است. از منوی اپل  گزینهٔ <span dir="ltr">About This Mac</span> را انتخاب کنید. اگر مقابل «تراشه» (Chip) نامی مثل M1 یا M5 می‌بینید، فایل اول را بگیرید. اگر مقابل «پردازنده» (Processor) نام Intel را می‌بینید، فایل دوم را بگیرید.
 
 | نوع مک | دریافت فایل نصب | حجم |
 | ---: | ---: | ---: |
-| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.8-build17/CinemaMac-2.0.8-build17-AppleSilicon.dmg)** | ۲۲٫۶ مگابایت |
-| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.8-build17/CinemaMac-2.0.8-build17-Intel.dmg)** | ۲۴٫۴ مگابایت |
+| تراشهٔ اپل، سری M | **[دانلود برای Apple Silicon](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.9-build20/CinemaMac-2.0.9-build20-AppleSilicon.dmg)** | ۲۲٫۷ مگابایت |
+| پردازندهٔ اینتل | **[دانلود برای Intel](https://github.com/sepehr2624/30nama-apps/releases/download/cinemamac-v2.0.9-build20/CinemaMac-2.0.9-build20-Intel.dmg)** | ۲۴٫۵ مگابایت |
 
 این نسخه امضای محلی دارد. امضای Developer ID و تأیید اپل (Notarization) ندارد و ممکن است macOS اجرای آن را مسدود کند. برای نصب، تنظیمات امنیتی سیستم را تغییر ندهید.
+
+## قبل از ارتقا از نسخهٔ ۲٫۰٫۸
+
+ممکن است لازم باشد یک بار با QR وارد شوید و کلیدهای اختیاری را دوباره ثبت کنید. نسخهٔ دارای امضای محلی، اطلاعات ورود، کلیدها و نشانی موقت دانلودها را در فایل‌های مخصوص کاربر مک ذخیره می‌کند. این فایل‌ها رمزگذاری جداگانه ندارند و برنامه‌های دیگری که با همان کاربر اجرا می‌شوند ممکن است به آن‌ها دسترسی داشته باشند. اطلاعات قبلی Keychain منتقل یا حذف نمی‌شود.
 
 ## بررسی فایل دریافتی
 
@@ -20,11 +24,11 @@
 <div dir="ltr" align="left">
 
 ```sh
-shasum -a 256 ~/Downloads/CinemaMac-2.0.8-build17-AppleSilicon.dmg
+shasum -a 256 ~/Downloads/CinemaMac-2.0.9-build20-AppleSilicon.dmg
 ```
 
 ```text
-704c3dad84313715b201b4f5f20cab3bea7afe3f88048b74d8d159e3ac4e1a39
+3c95017347845918dc643fa567867a07b89ec35a4d64e21e0ee27e258760d97a
 ```
 
 </div>
@@ -34,11 +38,11 @@ shasum -a 256 ~/Downloads/CinemaMac-2.0.8-build17-AppleSilicon.dmg
 <div dir="ltr" align="left">
 
 ```sh
-shasum -a 256 ~/Downloads/CinemaMac-2.0.8-build17-Intel.dmg
+shasum -a 256 ~/Downloads/CinemaMac-2.0.9-build20-Intel.dmg
 ```
 
 ```text
-98eba07855c77769e1013e59be9867e5d335713b1f4a1097c5e765ed13a692e7
+e322709e83dade749897a3172933c34a3b36f1d7f7b5c7533f920dd5fd50a11b
 ```
 
 </div>
@@ -61,8 +65,8 @@ shasum -a 256 ~/Downloads/CinemaMac-2.0.8-build17-Intel.dmg
 
 ## دامنهٔ آزمایش
 
-هر ۲۲۲ آزمون هسته موفق بود. تغییر زبان صدا و بازگشت به زبان انتخابی در پنج قسمت محلی آزمایشی با مسیرهای صدای ساکت بررسی شد. روی هر دو دیسک، معماری فایل اجرایی و ۲۸ کتابخانه، امضای محلی و مجوزها بررسی شد. نسخهٔ کپی‌شدهٔ Apple Silicon روی مک M5 اجرا شد. اجرا روی سخت‌افزار Intel و شنیدن دوبلهٔ آنلاین با حساب واقعی هنوز آزمایش نشده‌اند.
+هر ۲۳۲ آزمون هسته موفق بود. صف دانلود، بازیابی با لینک تازه و پیام‌های JustWatch با داده‌های آزمایشی بررسی شدند. روی هر دو دیسک، معماری فایل اجرایی و ۲۸ کتابخانه، امضای محلی و مجوزها بررسی شد. نسخهٔ کپی‌شدهٔ Apple Silicon روی مک M5 اجرا شد. اجرا روی سخت‌افزار Intel و شنیدن دوبلهٔ آنلاین با حساب واقعی هنوز آزمایش نشده‌اند.
 
-[کد مبنای ساخت](https://github.com/sepehr2624/30nama-apps/commit/044ab47cb08e5670e68ee514c05e80a59e399dce) · [تغییرات](../CHANGELOG.md) · [مدیریت منابع و دانلود](mac-performance.md) · [مجوزها](../THIRD-PARTY-NOTICES.md)
+[کد مبنای ساخت](https://github.com/sepehr2624/30nama-apps/commit/8446dd8aedcd9995c3c0986ea7b6297e842ea34d) · [تغییرات](../CHANGELOG.md) · [مدیریت منابع و دانلود](mac-performance.md) · [مجوزها](../THIRD-PARTY-NOTICES.md)
 
 </div>
