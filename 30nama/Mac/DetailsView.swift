@@ -461,8 +461,11 @@ struct DetailsView: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 20) {
                     ForEach(post.cast) { person in
-                        // Who they are and their titles come from the site API, by 30nama's id or the IMDb one: without either, a plain card.
-                        CastCard(person: person, open: app.api.hasSite && (person.siteID != nil || person.imdb != nil) ? { nav.open(.person(person)) } : nil)
+                        CastCard(person: person, open: {
+                            var selected = person
+                            selected.tmdbID = TMDBStore.shared.known[post.id]?.castIDs[person.name.lowercased()]
+                            nav.open(.person(selected))
+                        })
                     }
                 }
             }
@@ -477,20 +480,9 @@ struct DetailsView: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 20) {
                     ForEach(people, id: \.self) { person in
-                        VStack(spacing: 8) {
-                            ZStack {
-                                Circle().fill(Theme.surface2)
-                                Image(systemName: "person.fill").font(.system(size: 30)).foregroundStyle(Theme.text3)
-                                if let photo = person.photo {
-                                    RemoteImage(url: photo, maxPixel: Int(96 * Display.scale))
-                                }
-                            }
-                            .frame(width: 96, height: 96)
-                            .clipShape(Circle())
-                            Text(person.name).font(.app(13, .semibold)).foregroundStyle(Theme.text1).lineLimit(1)
-                            Text(loc.job(person.job)).font(.app(12)).foregroundStyle(Theme.text3).lineLimit(1)
-                        }
-                        .frame(width: 112)
+                        let member = Person(name: person.name, role: loc.job(person.job),
+                                            tmdbID: person.id)
+                        CastCard(person: member, photo: person.photo, open: { nav.open(.person(member)) })
                     }
                 }
             }
@@ -524,12 +516,18 @@ struct DetailsView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 16) {
                     Text(loc(key)).font(.app(14, .medium)).foregroundStyle(Theme.text3).frame(width: 110, alignment: .leading)
                     if key == .director {
-                        // Each director leads to their other titles: 30nama's search takes a
-                        // director's name (not an actor's: it ignores the cast it lists).
                         HStack(spacing: 0) {
                             ForEach(Array(post.directors.enumerated()), id: \.offset) { index, name in
                                 if index > 0 { Text(loc.lang == .en ? ", " : "، ").font(.app(15)).foregroundStyle(Theme.text1) }
-                                PersonLink(name: name) { nav.open(.advancedSearch(AdvancedQuery(director: name, sort: "year"))) }
+                                PersonLink(name: name) {
+                                    if TMDBStore.key != nil, !app.inIran {
+                                        let crew = TMDBStore.shared.known[post.id]?.crew
+                                        let id = crew?.first { $0.job == "Director" && $0.name == name }?.id
+                                        nav.open(.person(Person(name: name, tmdbID: id)))
+                                    } else {
+                                        nav.open(.advancedSearch(AdvancedQuery(director: name, sort: "year")))
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -591,6 +589,7 @@ private struct UpdatesTicker: View {
 /// titles, and under the pointer the name is underlined and the face lit, like a link.
 private struct CastCard: View {
     let person: Person
+    var photo: URL?
     let open: (() -> Void)?
 
     @Environment(\.hue) private var hue
@@ -603,9 +602,7 @@ private struct CastCard: View {
                 ZStack {
                     Circle().fill(Theme.surface2)
                     Image(systemName: "person.fill").font(.system(size: 30)).foregroundStyle(Theme.text3)
-                    if let face = person.poster {
-                        RemoteImage(url: face.url(forWidth: 96), blurhash: face.blurhash, maxPixel: Int(96 * Display.scale))
-                    }
+                    RemoteImage(url: photo ?? person.poster?.url(forWidth: 96), blurhash: person.poster?.blurhash, maxPixel: Int(96 * Display.scale))
                 }
                 .frame(width: 96, height: 96)
                 .clipShape(Circle())

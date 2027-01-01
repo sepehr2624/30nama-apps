@@ -103,6 +103,7 @@ enum TMDB {
         var name: String
         var job: String
         var photo: URL?
+        var id: Int?
     }
 
     struct Review: Hashable {
@@ -120,6 +121,7 @@ enum TMDB {
         /// The YouTube id of the official trailer.
         var trailer: String?
         var crew: [Person] = []
+        var castIDs: [String: Int] = [:]
         var reviews: [Review] = []
 
         var trailerPage: URL? { trailer.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") } }
@@ -149,18 +151,22 @@ enum TMDB {
         info.trailer = trailer?["key"].text
 
         // Films list one entry per job; series list each person once, with all their jobs.
+        let cast = details["credits"]["cast"].array + details["aggregate_credits"]["cast"].array
+        for (name, entries) in Dictionary(grouping: cast, by: { $0["name"].text?.lowercased() ?? "" }) {
+            if !name.isEmpty, entries.count == 1 { info.castIDs[name] = entries[0]["id"].int }
+        }
         var people: [Person] = []
         for entry in details["credits"]["crew"].array + details["aggregate_credits"]["crew"].array {
             guard let name = entry["name"].text else { continue }
             let jobs = entry["job"].text.map { [$0] } ?? entry["jobs"].array.compactMap { $0["job"].text }
             let photo = entry["profile_path"].text.flatMap { URL(string: images + "w185" + $0) }
             for job in jobs where TMDB.jobs.contains(job) {
-                people.append(Person(name: name, job: job, photo: photo))
+                people.append(Person(name: name, job: job, photo: photo, id: entry["id"].int))
             }
         }
         for creator in details["created_by"].array {
             guard let name = creator["name"].text else { continue }
-            people.append(Person(name: name, job: "Creator", photo: creator["profile_path"].text.flatMap { URL(string: images + "w185" + $0) }))
+            people.append(Person(name: name, job: "Creator", photo: creator["profile_path"].text.flatMap { URL(string: images + "w185" + $0) }, id: creator["id"].int))
         }
         var seen = Set<String>()
         info.crew = people

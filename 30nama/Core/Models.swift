@@ -64,6 +64,7 @@ struct Person: Hashable, Identifiable {
     /// 30nama's own id for the person: what the site's biography page is found by. Not every
     /// person in a cast has one.
     var siteID: Int?
+    var tmdbID: Int?
     var id: String { name + "|" + (role ?? "") }
 }
 
