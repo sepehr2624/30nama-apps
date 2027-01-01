@@ -4,5 +4,7 @@
 DEVELOPMENT_TEAM =
 PRODUCT_BUNDLE_IDENTIFIER = app.30nama.tv
 PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*] = org.cinemamac.local
+// Keep local debugging separate from the installed app and its Keychain service.
+PRODUCT_BUNDLE_IDENTIFIER[sdk=macosx*][config=Debug] = org.cinemamac.local.debug
 NAMA_SITE_KEY =
 #include? "Local.xcconfig"

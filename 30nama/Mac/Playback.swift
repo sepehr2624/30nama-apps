@@ -634,7 +634,9 @@ final class MPVPlayback: Playback {
         // Scope selection to the new file. The previous aid can point at a different language.
         var options = ["aid=auto"]
         if let audioLanguage { options.append("alang=\(audioLanguage)") }
-        if let position, position > 0 { options.append("start=\(Int(position))") }
+        if let position, position.isFinite, position > 0 {
+            options.append("start=" + String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), position))
+        }
         words.append(options.joined(separator: ","))
         command(words)
     }

@@ -3,6 +3,9 @@ import Security
 
 /// The independent app has its own Keychain namespace, including for local builds.
 enum MacSecrets {
+    // Guest QA still constructs download and service objects, even without signing in.
+    private static let isolatedGuest = ReadOnly.isOn && ProcessInfo.processInfo.environment["NAMA_GUEST"] == "1"
+
     private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "org.cinemamac.local.mac",
@@ -10,6 +13,7 @@ enum MacSecrets {
     }
 
     static func read(_ account: String) -> String? {
+        guard !isolatedGuest else { return nil }
         var request = query(account)
         request[kSecReturnData as String] = true
         var result: CFTypeRef?
@@ -20,6 +24,7 @@ enum MacSecrets {
 
     @discardableResult
     static func write(_ text: String?, account: String) -> Bool {
+        guard !isolatedGuest else { return false }
         let request = query(account)
         guard let text, !text.isEmpty else {
             let status = SecItemDelete(request as CFDictionary)
